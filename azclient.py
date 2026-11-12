@@ -191,6 +191,14 @@ def fallback_metadata(np, autodj_name=DEFAULT_AUTODJ_NAME):
         artist, title, song.get('album') or "", song.get('art') or "")
 
 
+def _has_subscription(payload, station_key):
+    """True if a connect payload's subs include station_key."""
+    try:
+        return station_key in payload['connect']['subs']
+    except (KeyError, TypeError):
+        return False
+
+
 # Run the client, passing parsed messages to the callback
 def run(client, callback, shortcode, autodj_name=DEFAULT_AUTODJ_NAME,
         on_event: Optional[Callable[[], None]] = None):
@@ -216,6 +224,7 @@ def run(client, callback, shortcode, autodj_name=DEFAULT_AUTODJ_NAME,
     one bad event cannot end the connection; callback exceptions propagate.
     """
     station_key = f"station:{shortcode}"
+    warned_missing_subscription = False
     for event in client.events():
         if on_event is not None:
             try:
@@ -231,6 +240,11 @@ def run(client, callback, shortcode, autodj_name=DEFAULT_AUTODJ_NAME,
         if not isinstance(payload, dict):
             logger.debug("Skipping non-object event")
             continue
+        if ('connect' in payload and not warned_missing_subscription
+                and not _has_subscription(payload, station_key)):
+            warned_missing_subscription = True
+            logger.warning("connect payload has no subscription for %s; "
+                           "check STATION_SHORTCODE", station_key)
 
         if 'connect' in payload:
             try:
