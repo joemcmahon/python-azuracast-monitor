@@ -100,11 +100,11 @@ class TestConstructSSEUrl(unittest.TestCase):
 
     def test_construct_sse_url(self):
         """Test that SSE URL is correctly formatted"""
-        url = construct_sse_url("spiral.radio", "radiospiral")
+        url = construct_sse_url("spiral.radio", "one")
         self.assertIn("https://spiral.radio", url)
         self.assertIn("/api/live/nowplaying/sse", url)
         self.assertIn("cf_connect=", url)
-        self.assertIn("radiospiral", url)
+        self.assertIn("station%3Aone", url)
 
     def test_construct_sse_url_different_station(self):
         """Test with different server and shortcode"""

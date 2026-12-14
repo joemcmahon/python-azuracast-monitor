@@ -175,3 +175,6 @@ cython_debug/
 
 # nohup output
 nohup.out
+
+# Session handoff notes (kept locally for continuity)
+handoff.md
