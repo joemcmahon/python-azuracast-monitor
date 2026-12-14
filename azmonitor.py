@@ -21,7 +21,7 @@ NOW_PLAYING_WEBHOOK = os.getenv('NOW_PLAYING_WEBHOOK')
 
 # Configuration
 STATION_SERVER = "spiral.radio"
-STATION_SHORTCODE = "radiospiral"
+STATION_SHORTCODE = "one"
 
 def send_webhook(embed_data):
     """Send data to the Discord webhook."""

@@ -167,8 +167,8 @@ def run(client, callback, shortcode):
         shortcode: Station shortcode (must match the one used in build_sse_client)
 
     Example:
-        client = build_sse_client("spiral.radio", "radiospiral")
-        run(client, lambda result: print(formatted_result(result)), "radiospiral")
+        client = build_sse_client("spiral.radio", "one")
+        run(client, lambda result: print(formatted_result(result)), "one")
 
     The callback receives a NowPlayingResponse object for every event
     returned by the SSE server; you must monitor these events and
