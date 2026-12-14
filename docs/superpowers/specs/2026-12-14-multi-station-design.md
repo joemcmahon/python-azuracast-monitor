@@ -177,8 +177,11 @@ ONE until then.
 - Station names and shortcodes for the secondary stations are **unknown until they exist in
   AzuraCast.** The repo ships `stations/<name>.env.example` placeholders for `pulse`, `inner` and
   `outer`, each saying "confirm the shortcode in AzuraCast".
-- Every monitor container carries the label `az-monitor.managed=true` and the healthcheck.
-- **Restarter**, generalised: a small `restarter.sh` in `docker:cli`, selecting containers by label.
+- Every monitor container carries the label `az-monitor.stack=<stack>` (`prod` by default, `test` in
+  the test stack) and the healthcheck. The main container's name is overridable
+  (`MAIN_CONTAINER_NAME`, default `az-now-playing`) so a test stack can't collide with production.
+- **Restarter**, generalised: a small `restarter.sh` in `docker:cli`, selecting containers by its own
+  stack's label, so the test stack's restarter never touches production and vice versa.
   Each minute it restarts any labelled container reported unhealthy. Once a day, at or after
   `RESTART_AT` (default `05:00`), it restarts all labelled containers, as today's restarter does for
   `az-now-playing` alone. If it starts after 05:00 with no record for today, it records today as done
