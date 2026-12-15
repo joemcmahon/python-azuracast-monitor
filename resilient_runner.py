@@ -9,10 +9,20 @@ from settings import DEFAULT_AUTODJ_NAME
 
 logger = logging.getLogger(__name__)
 
+# A connection only counts as healthy (resetting retry count and backoff) if
+# it delivered at least one event AND lived this many seconds.
+MIN_HEALTHY_CONNECTION = 30
+
 
 class ResilientRunner:
     """
-    Wraps the SSE client with automatic reconnection and exponential backoff
+    Wraps the SSE client with automatic reconnection and exponential backoff.
+
+    Backoff and the retry count are reset only when a connection ends having
+    delivered at least one event and lived at least MIN_HEALTHY_CONNECTION
+    seconds. A shorter connection, with or without events (e.g. a server that
+    sends the initial payload and closes), counts as a failed attempt, so it
+    cannot cause a tight reconnect loop.
     """
 
     def __init__(self, server, shortcode, callback, max_retries=None,
@@ -26,7 +36,7 @@ class ResilientRunner:
             max_retries: Maximum number of retries (None = infinite)
             autodj_name: DJ name shown when no live streamer is connected
             read_timeout: Seconds of silence before the connection is dropped
-            on_event: Called for every received event (after backoff reset)
+            on_event: Called for every received event
             on_connect: Called after each successful connection
         """
         self.server = server
@@ -108,17 +118,17 @@ class ResilientRunner:
                 return 1
 
             got_event = False
+            started = None
 
             def handle_event():
-                # The first event proves the connection works: reset backoff.
                 nonlocal got_event
-                if not got_event:
-                    got_event = True
-                    if self.retry_count > 0 or self.current_backoff != self.initial_backoff:
-                        logger.info("Receiving events, resetting retry counter")
-                    self._reset_backoff()
+                got_event = True
                 if self.on_event is not None:
                     self.on_event()
+
+            def healthy():
+                return (got_event and started is not None and
+                        time.time() - started >= MIN_HEALTHY_CONNECTION)
 
             try:
                 logger.info(f"Connecting to {self.server}/{self.shortcode} (attempt {self.retry_count + 1})")
@@ -126,9 +136,13 @@ class ResilientRunner:
                 client = build_sse_client(self.server, self.shortcode,
                                           read_timeout=self.read_timeout)
                 if self.on_connect is not None:
-                    self.on_connect()
+                    try:
+                        self.on_connect()
+                    except Exception as e:
+                        logger.error(f"on_connect hook failed: {type(e).__name__}")
 
                 logger.info("Connection established, listening for events...")
+                started = time.time()
                 run(client, self.callback, self.shortcode,
                     autodj_name=self.autodj_name, on_event=handle_event)
 
@@ -140,14 +154,21 @@ class ResilientRunner:
 
             except Exception as e:
                 logger.error(f"Error during SSE connection: {e}", exc_info=True)
+                if healthy():
+                    self._reset_backoff()
                 self.retry_count += 1
                 if shutdown_check() or self._backoff_sleep(shutdown_check):
                     return 0
                 continue
 
-            if not got_event:
-                # Closed without delivering anything: a failed attempt, not
-                # a reason to reconnect immediately.
+            if healthy():
+                # A long, productive connection: reconnect straight away.
+                if self.retry_count > 0 or self.current_backoff != self.initial_backoff:
+                    logger.info("Connection was healthy, resetting retry counter")
+                self._reset_backoff()
+            else:
+                # Too short-lived to trust: a failed attempt, not a reason to
+                # reconnect immediately.
                 self.retry_count += 1
                 if shutdown_check() or self._backoff_sleep(shutdown_check):
                     return 0

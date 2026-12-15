@@ -81,6 +81,19 @@ class TestConnectHook(RunnerTestBase):
         runner.run(shutdown_check=stop)
         on_connect.assert_not_called()
 
+    def test_failing_on_connect_does_not_stop_the_monitor(self):
+        on_connect = MagicMock(side_effect=RuntimeError("disk full"))
+        runner = self.make(on_connect=on_connect)
+        done = {"v": False}
+
+        def fake_run(client, cb, shortcode, autodj_name=None, on_event=None):
+            done["v"] = True
+        self.run_mock.side_effect = fake_run
+        runner.run(shutdown_check=lambda: done["v"])
+        on_connect.assert_called_once_with()
+        self.assertEqual(self.run_mock.call_count, 1)
+        self.assertIs(self.run_mock.call_args[0][0], self.build.return_value)
+
     def test_settings_forwarded(self):
         user_cb = MagicMock()
         runner = self.make(autodj_name="Robo", read_timeout=42.0, on_event=user_cb)
@@ -97,20 +110,58 @@ class TestConnectHook(RunnerTestBase):
 
 
 class TestBackoff(RunnerTestBase):
-    def test_event_resets_backoff(self):
+    def test_healthy_connection_then_failure_resets_backoff(self):
         runner = self.make()
         delays = self.backoffs(runner)
-        outcomes = iter(["fail", "fail", "event_then_fail", "fail"])
+        outcomes = iter(["fail", "fail", "healthy_then_fail", "fail"])
 
         def fake_run(client, cb, shortcode, autodj_name=None, on_event=None):
             o = next(outcomes)
-            if o == "event_then_fail":
+            if o == "healthy_then_fail":
                 on_event()
+                self.clock.now += 40
             raise RuntimeError("boom")
         self.run_mock.side_effect = fake_run
-        stop = lambda: len(delays) >= 4
-        runner.run(shutdown_check=stop)
+        runner.run(shutdown_check=lambda: len(delays) >= 4)
         self.assertEqual(delays, [1, 2, 1, 2])
+
+    def test_short_lived_connection_with_event_backs_off(self):
+        runner = self.make()
+        delays = self.backoffs(runner)
+
+        def fake_run(client, cb, shortcode, autodj_name=None, on_event=None):
+            on_event()  # initial connect payload, then the server closes
+        self.run_mock.side_effect = fake_run
+        runner.run(shutdown_check=lambda: len(delays) >= 5)
+        self.assertEqual(delays, [1, 2, 4, 8, 16])
+        self.assertEqual(runner.retry_count, 5)
+
+    def test_short_lived_connection_with_event_then_error_backs_off(self):
+        runner = self.make()
+        delays = self.backoffs(runner)
+
+        def fake_run(client, cb, shortcode, autodj_name=None, on_event=None):
+            on_event()
+            raise RuntimeError("boom")
+        self.run_mock.side_effect = fake_run
+        runner.run(shutdown_check=lambda: len(delays) >= 4)
+        self.assertEqual(delays, [1, 2, 4, 8])
+
+    def test_long_lived_connection_resets_backoff(self):
+        runner = self.make()
+        delays = self.backoffs(runner)
+        outcomes = iter(["short", "short", "long", "short"])
+
+        def fake_run(client, cb, shortcode, autodj_name=None, on_event=None):
+            on_event()
+            if next(outcomes) == "long":
+                self.clock.now += resilient_runner.MIN_HEALTHY_CONNECTION
+        self.run_mock.side_effect = fake_run
+        runner.run(shutdown_check=lambda: len(delays) >= 3)
+        # short, short back off 1, 2; the long one resets and reconnects at
+        # once; the next short one starts again from the initial delay.
+        self.assertEqual(delays, [1, 2, 1])
+        self.assertEqual(runner.retry_count, 1)
 
     def test_backoff_doubles_without_events(self):
         runner = self.make()
@@ -131,17 +182,30 @@ class TestBackoff(RunnerTestBase):
         self.assertEqual(delays, [1, 2, 4, 8, 16])
         self.assertEqual(runner.retry_count, 5)
 
-    def test_normal_return_after_event_reconnects_with_reset(self):
+    def test_normal_return_after_healthy_connection_reconnects_with_reset(self):
         runner = self.make()
         delays = self.backoffs(runner)
+        runner.retry_count = 3
+        runner.current_backoff = 8
 
         def fake_run(client, cb, shortcode, autodj_name=None, on_event=None):
             on_event()
+            self.clock.now += 31
         self.run_mock.side_effect = fake_run
         runner.run(shutdown_check=lambda: self.run_mock.call_count >= 3)
         self.assertEqual(delays, [])
         self.assertEqual(runner.retry_count, 0)
         self.assertEqual(self.clock.sleeps, [])
+
+    def test_long_lived_connection_without_events_is_still_a_failure(self):
+        runner = self.make()
+        delays = self.backoffs(runner)
+
+        def fake_run(client, cb, shortcode, autodj_name=None, on_event=None):
+            self.clock.now += 100
+        self.run_mock.side_effect = fake_run
+        runner.run(shutdown_check=lambda: len(delays) >= 3)
+        self.assertEqual(delays, [1, 2, 4])
 
 
 if __name__ == "__main__":
