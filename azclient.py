@@ -191,6 +191,18 @@ def fallback_metadata(np, autodj_name=DEFAULT_AUTODJ_NAME):
         artist, title, song.get('album') or "", song.get('art') or "")
 
 
+def _has_station_data(payload, station_key):
+    """True if a connect payload carries now-playing data for station_key.
+
+    AzuraCast's push server accepts a subscription to any channel name, so
+    a wrong shortcode still appears in 'subs'; it just has no publications.
+    """
+    try:
+        return bool(payload['connect']['subs'][station_key]['publications'])
+    except (KeyError, TypeError):
+        return False
+
+
 # Run the client, passing parsed messages to the callback
 def run(client, callback, shortcode, autodj_name=DEFAULT_AUTODJ_NAME,
         on_event: Optional[Callable[[], None]] = None):
@@ -216,6 +228,7 @@ def run(client, callback, shortcode, autodj_name=DEFAULT_AUTODJ_NAME,
     one bad event cannot end the connection; callback exceptions propagate.
     """
     station_key = f"station:{shortcode}"
+    warned_missing_subscription = False
     for event in client.events():
         if on_event is not None:
             try:
@@ -231,6 +244,12 @@ def run(client, callback, shortcode, autodj_name=DEFAULT_AUTODJ_NAME,
         if not isinstance(payload, dict):
             logger.debug("Skipping non-object event")
             continue
+        if ('connect' in payload and not warned_missing_subscription
+                and not _has_station_data(payload, station_key)):
+            warned_missing_subscription = True
+            logger.warning("no now-playing data for %s on connect; check "
+                           "STATION_SHORTCODE (or the station may be offline)",
+                           station_key)
 
         if 'connect' in payload:
             try:

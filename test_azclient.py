@@ -357,5 +357,59 @@ class TestWithUrllib3(unittest.TestCase):
             with_urllib3(self.URL, {}, read_timeout=77)
         self.assertEqual(pm.call_args.kwargs["timeout"].read_timeout, 77)
 
+class TestWrongShortcodeWarning(unittest.TestCase):
+    def _connect(self, key):
+        np = {"live": {"is_live": False, "streamer_name": ""},
+              "now_playing": {"duration": 1, "elapsed": 0, "played_at": 1,
+                              "song": {"artist": "a", "title": "t",
+                                       "album": "b", "art": ""}}}
+        return json.dumps({"connect": {"subs": {key: {"publications": [
+            {"data": {"np": np}}]}}}})
+
+    def _warnings(self, cm):
+        return [r for r in cm.records if r.levelname == "WARNING"]
+
+    def test_wrong_shortcode_warns_once_per_run(self):
+        datas = [self._connect("station:other"), self._connect("station:other")]
+        with patch.dict("os.environ", {"AZ_CLIENT_DEBUG": ""}):
+            with self.assertLogs("azclient", level="DEBUG") as cm:
+                run(FakeClient(datas), Mock(), "mine")
+        warnings = self._warnings(cm)
+        self.assertEqual(len(warnings), 1)
+        msg = warnings[0].getMessage()
+        self.assertIn("station:mine", msg)
+        self.assertIn("STATION_SHORTCODE", msg)
+        self.assertNotIn("http", msg)
+
+    def test_unknown_station_subscribed_without_data_warns(self):
+        # What spiral.radio really sends for a shortcode that does not exist:
+        # the subscription is accepted but carries no publications.
+        real = json.dumps({"connect": {
+            "client": "c", "version": "6.2.4 OSS", "ping": 25, "session": "s",
+            "subs": {"station:nosuchstation": {
+                "recoverable": True, "epoch": "1797376107",
+                "positioned": True, "was_recovering": True}}}})
+        with patch.dict("os.environ", {"AZ_CLIENT_DEBUG": ""}):
+            with self.assertLogs("azclient", level="DEBUG") as cm:
+                run(FakeClient([real]), Mock(), "nosuchstation")
+        warnings = self._warnings(cm)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("station:nosuchstation", warnings[0].getMessage())
+
+    def test_correct_shortcode_does_not_warn(self):
+        got = []
+        with patch.dict("os.environ", {"AZ_CLIENT_DEBUG": ""}):
+            with self.assertNoLogs("azclient", level="WARNING"):
+                run(FakeClient([self._connect("station:mine")]), got.append, "mine")
+        self.assertEqual(len(got), 1)
+
+    def test_second_run_can_warn_again(self):
+        for _ in range(2):
+            with patch.dict("os.environ", {"AZ_CLIENT_DEBUG": ""}):
+                with self.assertLogs("azclient", level="DEBUG") as cm:
+                    run(FakeClient([self._connect("station:other")]), Mock(), "mine")
+            self.assertEqual(len(self._warnings(cm)), 1)
+
+
 if __name__ == '__main__':
     unittest.main()
