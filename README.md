@@ -37,7 +37,7 @@ project directory for `${...}` interpolation, so `AZ_MONITOR_STACK`,
 | `MAIN_STATION_SHORTCODE` | `.env` | `one` | Shortcode of the main station |
 | `WEBHOOK_TIMEOUT` | `.env` | `10` | Seconds to wait on a Discord request |
 | `SSE_READ_TIMEOUT` | `.env` | `300` | Seconds of SSE silence before reconnecting |
-| `HEARTBEAT_MAX_AGE` | `.env` | `900` | Seconds without a heartbeat before the healthcheck fails (SSE read timeout 300 + backoff cap 300 + margin) |
+| `HEARTBEAT_MAX_AGE` | `.env` | `900` | Seconds without a heartbeat before the healthcheck fails (SSE read timeout 300 + backoff cap 300 + margin). Keep it above `SSE_READ_TIMEOUT` + 300; the monitor logs a warning at startup if not. A non-positive or non-numeric value is ignored (with a message) and 900 is used |
 | `DRY_RUN` | `.env` | `false` | Log instead of posting to Discord |
 | `LOG_LEVEL` | `.env` | `INFO` | DEBUG, INFO, WARNING, ERROR or CRITICAL |
 | `AZ_CLIENT_DEBUG` | `.env` | empty | Any non-empty value logs extracted SSE metadata |
@@ -46,8 +46,14 @@ project directory for `${...}` interpolation, so `AZ_MONITOR_STACK`,
 | `STATION_SHORTCODE` | station file | `one` | AzuraCast station shortcode |
 | `STATION_NAME` | station file | the shortcode | Display name |
 | `AUTODJ_NAME` | station file | `Spud the Ambient Robot` | Name AzuraCast reports while the AutoDJ plays. Secondary stations inherit ONE's persona unless they set this |
-| `POST_TRACKS` | station file | true for the main station only | Post per-track messages |
+| `POST_TRACKS` | station file | true for the main station only | Post per-track messages. Compose forces it to `false` for the secondary services, so a secondary can never post into ONE's channel |
 | `STATUS_BOARD` | station file | `false` | Maintain this station's board message |
+
+Boolean settings (`POST_TRACKS`, `STATUS_BOARD`, `DRY_RUN`) accept
+`1/true/yes/on` and `0/false/no/off` (any case). Any other non-blank value,
+such as `ture`, is refused at startup with an error naming the variable;
+blank or unset means the default.
+
 | `STATE_DIR` | compose | `.` (compose sets `/state`) | Set by compose; do not set it yourself |
 | `AZ_MONITOR_STACK` | `.env` (compose) | `prod` | Stack label used by the restarter |
 | `MAIN_CONTAINER_NAME` | `.env` (compose) | `az-now-playing` | Main container's name |
@@ -63,7 +69,7 @@ With Docker, `docker compose up -d --build` starts the main station and the
 restarter. Each monitor has a healthcheck fed by a heartbeat file in its state
 directory. The `restarter` service restarts any container of its stack that is
 unhealthy, and restarts the whole stack once a day at `RESTART_AT` (default
-05:00), because Python's memory use in the SSE monitor creeps up over time. It
+05:00 UTC: the `docker:cli` container has no `TZ`, same as the old restarter), because Python's memory use in the SSE monitor creeps up over time. It
 only touches containers labelled with its own `AZ_MONITOR_STACK`.
 
 # Multiple stations
@@ -83,6 +89,10 @@ own compose profile, so it starts only when asked:
     cp stations/inner.env.example stations/inner.env
     COMPOSE_PROFILES=inner docker compose up -d
 
+To make the active secondaries permanent, put `COMPOSE_PROFILES=inner,...` in
+`.env`. Then a plain `docker compose up -d --build` also rebuilds and
+recreates those stations, instead of leaving them on the old image.
+
 # Test stack
 Run a second stack beside production from a separate checkout so it cannot
 disturb it:
@@ -96,7 +106,9 @@ In that checkout's `.env`, put webhooks for test channels, plus
     MAIN_CONTAINER_NAME=az-test-now-playing
     AZ_MONITOR_IMAGE=az-now-playing:test
 
-and point `stations/inner.env` at the `rstest` station. Then run
+create `stations/one.env` with `STATUS_BOARD=true` (the main service has no
+profile, so it always starts), and point `stations/inner.env` at the `rstest`
+station. Then run
 
     COMPOSE_PROFILES=inner docker compose -p az-test up -d --build
 
@@ -107,16 +119,25 @@ Check with `docker ps --filter label=az-monitor.stack=test`.
 # Upgrading production
 The old image had `.env` baked in; the new one does not. In order:
 
- 1. Keep `.env` on the host next to `docker-compose.yml`; compose's `env_file`
+ 1. Run `git pull` on `main` in the production checkout.
+ 2. Keep `.env` on the host next to `docker-compose.yml`; compose's `env_file`
     loads it.
- 2. Create `stations/one.env` from `stations/one.env.example`
+ 3. Create `stations/one.env` from `stations/one.env.example`
     (`STATUS_BOARD=false` until #all-channels exists) **before** `docker
     compose up`, because a missing `env_file` makes compose fail.
- 3. Run `docker compose up -d --build`. This recreates `az-now-playing` and
+ 4. Check the running container belongs to this compose project:
+    `docker inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' az-now-playing`
+    should print this directory's project name. If it does not (the old
+    container was started some other way), run `docker rm -f az-now-playing`
+    right before `up`; expect a brief gap in posts. Also check the host `.env`
+    parses under compose: plain `KEY=value` lines only (`docker compose config
+    --no-interpolate` reports problems, but it prints secrets, so eyeball the
+    file instead if anyone is watching).
+ 5. Run `docker compose up -d --build`. This recreates `az-now-playing` and
     the restarter.
- 4. Verify: `docker logs az-now-playing` should show `Connecting to
+ 6. Verify: `docker logs az-now-playing` should show `Connecting to
     spiral.radio/one`, and `docker run --rm az-now-playing:latest ls -a`
     should show no `.env`.
- 5. To turn on ONE's board message later, add `STATUS_BOARD_WEBHOOK` to
+ 7. To turn on ONE's board message later, add `STATUS_BOARD_WEBHOOK` to
     `.env`, set `STATUS_BOARD=true` in `stations/one.env`, then run
     `docker compose up -d`.
