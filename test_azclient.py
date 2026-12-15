@@ -381,6 +381,21 @@ class TestWrongShortcodeWarning(unittest.TestCase):
         self.assertIn("STATION_SHORTCODE", msg)
         self.assertNotIn("http", msg)
 
+    def test_unknown_station_subscribed_without_data_warns(self):
+        # What spiral.radio really sends for a shortcode that does not exist:
+        # the subscription is accepted but carries no publications.
+        real = json.dumps({"connect": {
+            "client": "c", "version": "6.2.4 OSS", "ping": 25, "session": "s",
+            "subs": {"station:nosuchstation": {
+                "recoverable": True, "epoch": "1797376107",
+                "positioned": True, "was_recovering": True}}}})
+        with patch.dict("os.environ", {"AZ_CLIENT_DEBUG": ""}):
+            with self.assertLogs("azclient", level="DEBUG") as cm:
+                run(FakeClient([real]), Mock(), "nosuchstation")
+        warnings = self._warnings(cm)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("station:nosuchstation", warnings[0].getMessage())
+
     def test_correct_shortcode_does_not_warn(self):
         got = []
         with patch.dict("os.environ", {"AZ_CLIENT_DEBUG": ""}):
