@@ -8,13 +8,16 @@ import unittest
 from unittest.mock import Mock, patch, MagicMock
 from datetime import datetime
 import json
+import os
 
 from azclient import (
     NowPlayingResponse,
     convert,
     construct_sse_url,
     extract_metadata,
-    formatted_result
+    fallback_metadata,
+    formatted_result,
+    run
 )
 
 
@@ -207,6 +210,115 @@ class TestFormattedResult(unittest.TestCase):
         self.assertIn("Track", result)
         self.assertIn("Artist", result)
         self.assertNotIn('on ""', result)
+
+
+def _np(title="Test Track", artist="Test Artist", album="Test Album"):
+    return {
+        "live": {"is_live": False, "streamer_name": ""},
+        "now_playing": {
+            "duration": 225, "elapsed": 80, "played_at": 1704110400,
+            "song": {"artist": artist, "title": title, "album": album,
+                     "art": "https://example.com/art.jpg"},
+        },
+    }
+
+
+class TestParsingHardening(unittest.TestCase):
+    def test_three_part_title_with_empty_album(self):
+        result = extract_metadata(_np(title="Artist - Track - Remix", album=""))
+        self.assertEqual(result.track, "Artist - Track")
+        self.assertEqual(result.album, "Remix")
+
+    def test_autodj_name_is_configurable(self):
+        np = _np()
+        self.assertEqual(extract_metadata(np, autodj_name="Robot X").dj, "Robot X")
+        self.assertEqual(extract_metadata(np).dj, "Spud the Ambient Robot")
+
+    def test_fallback_metadata_uses_raw_fields(self):
+        np = {"now_playing": {"song": {"title": "T", "artist": "A"}}}
+        result = fallback_metadata(np, autodj_name="Bot")
+        self.assertEqual(result.track, "T")
+        self.assertEqual(result.artist, "A")
+        self.assertEqual(result.album, "")
+        self.assertEqual(result.artURL, "")
+        self.assertEqual(result.duration, "00:00:00")
+        self.assertEqual(result.dj, "Bot")
+
+    def test_fallback_metadata_none_without_title_or_artist(self):
+        self.assertIsNone(fallback_metadata({"now_playing": {"song": {}}}))
+        self.assertIsNone(fallback_metadata({}))
+        self.assertIsNone(fallback_metadata("nope"))
+
+
+class FakeEvent:
+    def __init__(self, data):
+        self.data = data
+
+
+class FakeClient:
+    def __init__(self, datas):
+        self._events = [FakeEvent(d) for d in datas]
+
+    def events(self):
+        return iter(self._events)
+
+
+class TestRun(unittest.TestCase):
+    def _valid_channel(self):
+        return json.dumps({"channel": "station:one", "pub": {"data": {"np": _np()}}})
+
+    def test_run_survives_bad_events(self):
+        datas = [
+            "not json",
+            "{}",
+            json.dumps({"connect": {"client": "x"}}),
+            json.dumps({"channel": "station:one",
+                        "pub": {"data": {"np": {"live": {"is_live": False},
+                                                "now_playing": {"song": {}}}}}}),
+            self._valid_channel(),
+        ]
+        got = []
+        with self.assertLogs("azclient", level="ERROR"):
+            run(FakeClient(datas), got.append, "one")
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0].track, "Test Track")
+
+    def test_run_falls_back_when_extract_fails(self):
+        np = {"now_playing": {"song": {"title": "T", "artist": "A"}}}
+        data = json.dumps({"channel": "station:one", "pub": {"data": {"np": np}}})
+        got = []
+        with self.assertLogs("azclient", level="ERROR"):
+            run(FakeClient([data]), got.append, "one")
+        self.assertEqual([g.track for g in got], ["T"])
+
+    def test_run_calls_on_event_for_every_event(self):
+        calls = []
+
+        def on_event():
+            calls.append(1)
+            raise RuntimeError("boom")
+
+        with self.assertLogs("azclient", level="ERROR"):
+            run(FakeClient(["x", "{}", self._valid_channel()]),
+                lambda r: None, "one", on_event=on_event)
+        self.assertEqual(len(calls), 3)
+
+    def test_callback_exceptions_propagate(self):
+        def cb(r):
+            raise ValueError("cb")
+        with self.assertRaises(ValueError):
+            run(FakeClient([self._valid_channel()]), cb, "one")
+
+    def test_debug_print_only_when_env_set(self):
+        env = {k: v for k, v in os.environ.items() if k != "AZ_CLIENT_DEBUG"}
+        with patch.dict(os.environ, env, clear=True), \
+                patch("builtins.print") as mock_print:
+            run(FakeClient([self._valid_channel()]), lambda r: None, "one")
+        mock_print.assert_not_called()
+        with patch.dict(os.environ, {"AZ_CLIENT_DEBUG": "1"}), \
+                patch("builtins.print") as mock_print:
+            run(FakeClient([self._valid_channel()]), lambda r: None, "one")
+        mock_print.assert_called_once()
 
 
 if __name__ == '__main__':
