@@ -69,6 +69,19 @@ class DeployConfigTests(unittest.TestCase):
             self.assertEqual(svc["env_file"], [".env", "stations/%s.env" % name])
             self.assertIn("./state/%s:/state" % name, svc["volumes"])
 
+    def test_secondaries_can_never_post_per_track(self):
+        services = _compose()
+        for name in SECONDARY:
+            env = services["now-playing-" + name]["environment"]
+            self.assertEqual(env["POST_TRACKS"], "false")
+            self.assertEqual(env["STATE_DIR"], "/state")
+        self.assertNotIn("POST_TRACKS", services["az-now-playing"]["environment"])
+
+    def test_secondary_examples_disable_post_tracks(self):
+        for name in SECONDARY:
+            self.assertIn("POST_TRACKS=false",
+                          _lines("stations/%s.env.example" % name))
+
     def test_container_name_is_overridable(self):
         services = _compose()
         self.assertIn("${MAIN_CONTAINER_NAME", services["az-now-playing"]["container_name"])

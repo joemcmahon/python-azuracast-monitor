@@ -36,18 +36,36 @@ services:
     profiles: [pulse]
     env_file: [.env, stations/pulse.env]
     volumes: ["./state/pulse:/state"]
+    # A service-level map replaces the template's, so STATE_DIR is repeated.
+    # POST_TRACKS=false overrides env_file: a secondary can never post per track,
+    # even if its station file lacks STATION_SHORTCODE.
+    environment:
+      STATE_DIR: /state
+      POST_TRACKS: "false"
 
   now-playing-inner:
     <<: *monitor
     profiles: [inner]
     env_file: [.env, stations/inner.env]
     volumes: ["./state/inner:/state"]
+    # A service-level map replaces the template's, so STATE_DIR is repeated.
+    # POST_TRACKS=false overrides env_file: a secondary can never post per track,
+    # even if its station file lacks STATION_SHORTCODE.
+    environment:
+      STATE_DIR: /state
+      POST_TRACKS: "false"
 
   now-playing-outer:
     <<: *monitor
     profiles: [outer]
     env_file: [.env, stations/outer.env]
     volumes: ["./state/outer:/state"]
+    # A service-level map replaces the template's, so STATE_DIR is repeated.
+    # POST_TRACKS=false overrides env_file: a secondary can never post per track,
+    # even if its station file lacks STATION_SHORTCODE.
+    environment:
+      STATE_DIR: /state
+      POST_TRACKS: "false"
 
   # Restarts unhealthy containers of this stack, and everything in it once a
   # day (the SSE client slowly leaks memory). Scoped by the stack label.
