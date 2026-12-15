@@ -180,3 +180,6 @@ nohup.out
 stations/*.env
 state/
 *.sqlite3
+
+# Session handoff notes (kept locally for continuity)
+handoff.md
