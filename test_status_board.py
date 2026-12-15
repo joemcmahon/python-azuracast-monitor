@@ -11,12 +11,16 @@ from status_board import StatusBoardSender, StatusBoardStore, format_status
 URL = "https://discord.com/api/webhooks/123/SECRET-TOKEN"
 
 
-def np(track="Song", artist="Artist", album="Album", dj="DJ", elapsed="0:10"):
+def np(track="Song", artist="Artist", album="Album", dj="DJ", elapsed="0:10",
+       duration_secs=180):
     return NowPlayingResponse(
         dj=dj, live=False, duration="3:00", elapsed=elapsed,
         start=datetime(2026, 1, 1, 12, 0, 0), artist=artist, track=track,
-        album=album, artURL="http://art/x.png",
+        album=album, artURL="http://art/x.png", duration_secs=duration_secs,
     )
+
+
+START = int(datetime(2026, 1, 1, 12, 0, 0).timestamp())
 
 
 class FakeResp:
@@ -153,10 +157,28 @@ class StatusBoardTests(unittest.TestCase):
         d = format_status(np(), "Spiral")
         self.assertTrue(d["title"].startswith("Spiral"))
         self.assertIn("Song", d["title"])
-        self.assertEqual(d["description"], "from _Album_ by Artist (3:00)")
+        self.assertEqual(d["description"].split("\n")[0], "from _Album_ by Artist (3:00)")
         self.assertEqual(d["thumbnail_url"], "http://art/x.png")
         self.assertIsNotNone(d["timestamp"].tzinfo)
-        self.assertEqual(format_status(np(album=""), "S")["description"], "Artist (3:00)")
+        self.assertEqual(format_status(np(album=""), "S")["description"].split("\n")[0],
+                         "Artist (3:00)")
+
+    def test_board_shows_discord_relative_start_and_end_times(self):
+        d = format_status(np(), "S")
+        self.assertEqual(d["description"].split("\n")[1],
+                         f"started <t:{START}:R> · ends <t:{START + 180}:R>")
+
+    def test_no_end_time_when_duration_unknown_but_live(self):
+        live = np(dj="DJ Spud", duration_secs=0)
+        live.live = True
+        self.assertEqual(format_status(live, "S")["description"],
+                         f"from _Album_ by Artist (3:00)\nstarted <t:{START}:R>"
+                         "\n[LIVE] DJ Spud")
+
+    def test_no_timing_line_for_fallback_data(self):
+        # Fallback data has no real start time or duration.
+        self.assertEqual(format_status(np(duration_secs=0), "S")["description"],
+                         "from _Album_ by Artist (3:00)")
 
     def test_live_dj_shown_on_board_only_when_live(self):
         live = np(dj="DJ Spud")

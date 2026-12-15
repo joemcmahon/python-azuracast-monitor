@@ -150,6 +150,12 @@ class TestExtractMetadata(unittest.TestCase):
         self.assertEqual(result.album, "Test Album")
         self.assertEqual(result.artURL, "https://example.com/art.jpg")
 
+    def test_extract_metadata_keeps_raw_timing(self):
+        """The board needs the real start time and length in seconds"""
+        result = extract_metadata(self.sample_data)
+        self.assertEqual(result.duration_secs, 225)
+        self.assertEqual(int(result.start.timestamp()), 1704110400)
+
     def test_extract_metadata_live_stream(self):
         """Test extraction when stream is live"""
         self.sample_data["live"]["is_live"] = True
@@ -244,6 +250,7 @@ class TestParsingHardening(unittest.TestCase):
         self.assertEqual(result.album, "")
         self.assertEqual(result.artURL, "")
         self.assertEqual(result.duration, "00:00:00")
+        self.assertEqual(result.duration_secs, 0)
         self.assertEqual(result.dj, "Bot")
 
     def test_fallback_metadata_none_without_title_or_artist(self):

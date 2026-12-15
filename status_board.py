@@ -59,9 +59,26 @@ class StatusBoardStore:
             conn.close()
 
 
+def _timing_line(response: NowPlayingResponse) -> str:
+    """Discord timestamp markup: each viewer's client renders and refreshes
+    "started 3 minutes ago · ends in 2 minutes" itself, so no edits are
+    needed. Live sets report no duration, so they get only a start time;
+    fallback data has neither a real start nor a duration, so it gets none."""
+    if response.duration_secs <= 0 and not response.live:
+        return ""
+    start = int(response.start.timestamp())
+    line = f"started <t:{start}:R>"
+    if response.duration_secs > 0:
+        line += f" · ends <t:{start + response.duration_secs}:R>"
+    return line
+
+
 def format_status(response: NowPlayingResponse, station_name: str) -> dict:
     album_part = f"from _{response.album}_ by " if response.album else ""
     description = f"{album_part}{response.artist} ({response.duration})"
+    timing = _timing_line(response)
+    if timing:
+        description += f"\n{timing}"
     if response.live:
         description += f"\n[LIVE] {response.dj}"
     return {

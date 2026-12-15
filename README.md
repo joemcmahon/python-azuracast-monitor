@@ -48,16 +48,16 @@ project directory for `${...}` interpolation, so `AZ_MONITOR_STACK`,
 | `AUTODJ_NAME` | station file | `Spud the Ambient Robot` | Name AzuraCast reports while the AutoDJ plays. Secondary stations inherit ONE's persona unless they set this |
 | `POST_TRACKS` | station file | true for the main station only | Post per-track messages. Compose forces it to `false` for the secondary services, so a secondary can never post into ONE's channel |
 | `STATUS_BOARD` | station file | `false` | Maintain this station's board message |
+| `STATE_DIR` | compose | `.` (compose sets `/state`) | Set by compose; do not set it yourself |
+| `AZ_MONITOR_STACK` | `.env` (compose) | `prod` | Stack label used by the restarter |
+| `MAIN_CONTAINER_NAME` | `.env` (compose) | `az-now-playing` | Main container's name |
+| `AZ_MONITOR_IMAGE` | `.env` (compose) | `az-now-playing:latest` | Image tag |
 
 Boolean settings (`POST_TRACKS`, `STATUS_BOARD`, `DRY_RUN`) accept
 `1/true/yes/on` and `0/false/no/off` (any case). Any other non-blank value,
 such as `ture`, is refused at startup with an error naming the variable;
 blank or unset means the default.
 
-| `STATE_DIR` | compose | `.` (compose sets `/state`) | Set by compose; do not set it yourself |
-| `AZ_MONITOR_STACK` | `.env` (compose) | `prod` | Stack label used by the restarter |
-| `MAIN_CONTAINER_NAME` | `.env` (compose) | `az-now-playing` | Main container's name |
-| `AZ_MONITOR_IMAGE` | `.env` (compose) | `az-now-playing:latest` | Image tag |
 
 # Running it
 To run the monitor directly, install `requirements.txt`, set the variables
@@ -79,7 +79,9 @@ Each station runs in its own container and does up to two jobs:
     message with album art. On by default for the main station (ONE) only.
  2. **Status board** (`STATUS_BOARD`): one message per station in the
     #all-channels channel, edited in place as tracks change, posted through
-    `STATUS_BOARD_WEBHOOK`.
+    `STATUS_BOARD_WEBHOOK`. It shows when the track started and when it
+    ends using Discord's relative timestamps, which each reader's Discord
+    app keeps current, so the message is edited only when the track changes.
 
 ONE is the main station (shortcode `one`) and starts by default. The
 secondary stations (`pulse`, `inner`, `outer`) are placeholder names: confirm

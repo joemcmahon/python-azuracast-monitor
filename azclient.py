@@ -34,6 +34,8 @@ class NowPlayingResponse:
     track: str
     album: str
     artURL: str
+    # Raw track length in seconds; 0 when unknown (live sets, fallback data).
+    duration_secs: int = 0
 
     def __eq__(self, other) -> bool:
         if not isinstance(other, NowPlayingResponse):
@@ -165,7 +167,8 @@ def extract_metadata(np, autodj_name=DEFAULT_AUTODJ_NAME):
 
     return NowPlayingResponse(
                 streamer, live, formatted_runtime, formatted_elapsed,
-                start_datetime, artist, track, album, artwork_url)
+                start_datetime, artist, track, album, artwork_url,
+                duration_secs)
 
 
 def fallback_metadata(np, autodj_name=DEFAULT_AUTODJ_NAME):
