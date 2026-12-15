@@ -61,9 +61,12 @@ class StatusBoardStore:
 
 def format_status(response: NowPlayingResponse, station_name: str) -> dict:
     album_part = f"from _{response.album}_ by " if response.album else ""
+    description = f"{album_part}{response.artist} ({response.duration})"
+    if response.live:
+        description += f"\n[LIVE] {response.dj}"
     return {
         "title": f"{station_name}: {response.track}",
-        "description": f"{album_part}{response.artist} ({response.duration})",
+        "description": description,
         "timestamp": response.start.replace(tzinfo=get_localzone()),
         "thumbnail_url": response.artURL,
     }

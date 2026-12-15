@@ -158,6 +158,13 @@ class StatusBoardTests(unittest.TestCase):
         self.assertIsNotNone(d["timestamp"].tzinfo)
         self.assertEqual(format_status(np(album=""), "S")["description"], "Artist (3:00)")
 
+    def test_live_dj_shown_on_board_only_when_live(self):
+        live = np(dj="DJ Spud")
+        live.live = True
+        self.assertTrue(format_status(live, "S")["description"]
+                        .endswith("\n[LIVE] DJ Spud"))
+        self.assertNotIn("[LIVE]", format_status(np(), "S")["description"])
+
     def test_logs_never_contain_the_webhook_url(self):
         FakeWebhook.script = [requests.exceptions.ConnectionError(f"boom {URL}")]
         with self.assertLogs("status_board", level="DEBUG") as cm:
