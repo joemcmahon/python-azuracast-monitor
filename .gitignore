@@ -175,3 +175,11 @@ cython_debug/
 
 # nohup output
 nohup.out
+
+# Multi-station deployment: per-station secrets/settings and runtime state
+stations/*.env
+state/
+*.sqlite3
+
+# Session handoff notes (kept locally for continuity)
+handoff.md

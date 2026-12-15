@@ -1,23 +1,80 @@
+# One monitor container per station, all from the same image.
+#
+# The main station (ONE) runs by default. Each secondary station has its own
+# compose profile, so it only starts when enabled, e.g.
+#   COMPOSE_PROFILES=inner docker compose up -d
+#
+# env_file is listed per service on purpose: YAML merge keys replace lists
+# rather than merging them, so the template cannot carry a shared env_file.
+
+x-monitor: &monitor
+  build: .
+  # Overridable so a test stack does not retag production's image.
+  image: ${AZ_MONITOR_IMAGE:-az-now-playing:latest}
+  restart: unless-stopped
+  labels:
+    az-monitor.stack: "${AZ_MONITOR_STACK:-prod}"
+  healthcheck:
+    test: ["CMD", "python", "healthcheck.py"]
+    interval: 60s
+    timeout: 10s
+    retries: 3
+    start_period: 60s
+  environment:
+    STATE_DIR: /state
+
 services:
 
   az-now-playing:
-    image: az-now-playing:latest
-    container_name: az-now-playing
-    restart: unless-stopped
+    <<: *monitor
+    container_name: ${MAIN_CONTAINER_NAME:-az-now-playing}
+    env_file: [.env, stations/one.env]
+    volumes: ["./state/one:/state"]
 
+  now-playing-pulse:
+    <<: *monitor
+    profiles: [pulse]
+    env_file: [.env, stations/pulse.env]
+    volumes: ["./state/pulse:/state"]
+    # A service-level map replaces the template's, so STATE_DIR is repeated.
+    # POST_TRACKS=false overrides env_file: a secondary can never post per track,
+    # even if its station file lacks STATION_SHORTCODE.
+    environment:
+      STATE_DIR: /state
+      POST_TRACKS: "false"
+
+  now-playing-inner:
+    <<: *monitor
+    profiles: [inner]
+    env_file: [.env, stations/inner.env]
+    volumes: ["./state/inner:/state"]
+    # A service-level map replaces the template's, so STATE_DIR is repeated.
+    # POST_TRACKS=false overrides env_file: a secondary can never post per track,
+    # even if its station file lacks STATION_SHORTCODE.
+    environment:
+      STATE_DIR: /state
+      POST_TRACKS: "false"
+
+  now-playing-outer:
+    <<: *monitor
+    profiles: [outer]
+    env_file: [.env, stations/outer.env]
+    volumes: ["./state/outer:/state"]
+    # A service-level map replaces the template's, so STATE_DIR is repeated.
+    # POST_TRACKS=false overrides env_file: a secondary can never post per track,
+    # even if its station file lacks STATION_SHORTCODE.
+    environment:
+      STATE_DIR: /state
+      POST_TRACKS: "false"
+
+  # Restarts unhealthy containers of this stack, and everything in it once a
+  # day (the SSE client slowly leaks memory). Scoped by the stack label.
   restarter:
     image: docker:cli
     restart: unless-stopped
-    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
-    entrypoint: ["/bin/sh","-c"]
-    command:
-      - |
-        while true; do
-          current_epoch=$$(date +%s)
-          target_epoch=$$(( $$(date -d "05:00" +%s) + 86400 ))
-          sleep_seconds=$$(( target_epoch - current_epoch ))
-          echo "$$(date) + $$sleep_seconds seconds"
-          sleep $$sleep_seconds
-          
-          docker restart az-now-playing
-        done
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./restarter.sh:/restarter.sh:ro
+    entrypoint: ["/bin/sh", "/restarter.sh"]
+    environment:
+      STACK: "${AZ_MONITOR_STACK:-prod}"

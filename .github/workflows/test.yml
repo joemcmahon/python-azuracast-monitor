@@ -19,10 +19,10 @@ jobs:
 
       # Fails if pinned versions conflict (e.g. a lone Dependabot bump)
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements-dev.txt
 
       - name: Check imports
-        run: python -c "import azmonitor, azclient, resilient_runner, logger_config"
+        run: python -c "import azmonitor, azclient, resilient_runner, logger_config, settings, heartbeat, status_board"
 
       - name: Run tests
-        run: python -m unittest -v test_azclient
+        run: python -m unittest discover -v

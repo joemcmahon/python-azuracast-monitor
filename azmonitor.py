@@ -1,32 +1,28 @@
-import json
+import logging
 import os
-import sys
 import signal
-from dotenv import load_dotenv
+import sys
+import traceback
+from typing import Callable
+
 from discord_webhook import DiscordWebhook, DiscordEmbed
-from azclient import build_sse_client, run, NowPlayingResponse
-from resilient_runner import ResilientRunner
-from datetime import datetime
+from dotenv import load_dotenv
 from tzlocal import get_localzone
-from logger_config import setup_logging, get_logger
 
-# Load environment variables
-load_dotenv()
+from azclient import NowPlayingResponse
+from heartbeat import DEFAULT_MAX_AGE, Heartbeat, heartbeat_path
+from logger_config import setup_logging
+from resilient_runner import ResilientRunner
+from settings import Settings, SettingsError, load_settings
+from status_board import StatusBoardSender, StatusBoardStore
 
-# Setup logging
-setup_logging()
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
-NOW_PLAYING_WEBHOOK = os.getenv('NOW_PLAYING_WEBHOOK')
 
-# Configuration
-STATION_SERVER = "spiral.radio"
-STATION_SHORTCODE = "one"
-
-def send_webhook(embed_data):
-    """Send data to the Discord webhook."""
+def send_webhook(embed_data: dict, webhook_url: str, timeout: float = 10.0) -> None:
+    """Send data to the Discord webhook. Never logs the URL."""
     try:
-        webhook = DiscordWebhook(url=NOW_PLAYING_WEBHOOK)
+        webhook = DiscordWebhook(url=webhook_url, timeout=timeout)
         embed = DiscordEmbed(
             title=embed_data['title'],
             description=embed_data['description'],
@@ -39,14 +35,18 @@ def send_webhook(embed_data):
         if response.status_code == 200:
             logger.info(f"Successfully sent: {embed_data['title']}")
         else:
-            logger.error(f"Webhook failed: {response.status_code} {response.text}")
+            logger.error(f"Webhook failed: HTTP {response.status_code}")
     except Exception as e:
-        logger.error(f"Failed to send webhook: {e}", exc_info=True)
+        # Only the type: exception text and tracebacks can embed the URL.
+        logger.error(f"Failed to send webhook: {type(e).__name__}")
+
 
 class DiscordSender:
     """Stateful sender that tracks last response to avoid duplicates"""
 
-    def __init__(self):
+    def __init__(self, webhook_url: str, timeout: float = 10.0):
+        self.webhook_url = webhook_url
+        self.timeout = timeout
         self.startup = True
         self.last_response = None
 
@@ -58,7 +58,6 @@ class DiscordSender:
 
         logger.info(f"New track: {response.track} by {response.artist}")
 
-        # Prepare the embed data
         local_tz = get_localzone()
         start = response.start.replace(tzinfo=local_tz)
         album_part = ""
@@ -71,11 +70,52 @@ class DiscordSender:
             "thumbnail_url": response.artURL,
         }
 
-        # Send to webhook
-        send_webhook(embed_data)
+        send_webhook(embed_data, self.webhook_url, self.timeout)
 
         self.startup = False
         self.last_response = response
+
+
+class DryRunSender:
+    """Logs what would be posted; never touches Discord."""
+
+    def __init__(self, label: str):
+        self.label = label
+
+    def send(self, response: NowPlayingResponse):
+        logger.info(f"[dry run] would {self.label}: {response.track} by {response.artist}")
+
+
+def build_senders(settings: Settings) -> list:
+    senders = []
+    if settings.post_tracks:
+        if settings.dry_run:
+            senders.append(DryRunSender("post"))
+        else:
+            senders.append(DiscordSender(settings.now_playing_webhook,
+                                         settings.webhook_timeout))
+    if settings.status_board:
+        if settings.dry_run:
+            senders.append(DryRunSender("board"))
+        else:
+            store = StatusBoardStore(
+                os.path.join(settings.state_dir, "status_board.sqlite3"))
+            senders.append(StatusBoardSender(
+                settings.status_board_webhook, settings.station_name, store,
+                settings.webhook_timeout))
+    return senders
+
+
+def fan_out(senders: list) -> Callable[[NowPlayingResponse], None]:
+    def callback(response: NowPlayingResponse) -> None:
+        for sender in senders:
+            try:
+                sender.send(response)
+            except Exception as e:
+                # Class names only: exception text can contain webhook URLs.
+                logger.error(f"Sender {type(sender).__name__} failed: {type(e).__name__}")
+    return callback
+
 
 # Global flag for graceful shutdown
 shutdown_requested = False
@@ -89,60 +129,73 @@ def signal_handler(signum, frame):
     shutdown_requested = True
 
 
-def validate_environment():
-    """Validate required environment variables are set"""
-    required_vars = {
-        'NOW_PLAYING_WEBHOOK': NOW_PLAYING_WEBHOOK,
-    }
-
-    missing_vars = [name for name, value in required_vars.items() if not value]
-
-    if missing_vars:
-        logger.error(f"Missing required environment variables: {', '.join(missing_vars)}")
-        logger.error("Please check your .env file")
-        sys.exit(1)
-
-    # Validate webhook URL format
-    if not NOW_PLAYING_WEBHOOK.startswith('https://discord.com/api/webhooks/'):
-        logger.error("NOW_PLAYING_WEBHOOK does not appear to be a valid Discord webhook URL")
-        sys.exit(1)
-
-    logger.info("Environment validation passed")
+def _warn_if_heartbeat_too_tight(environ, settings: Settings) -> None:
+    try:
+        max_age = float(environ.get("HEARTBEAT_MAX_AGE") or DEFAULT_MAX_AGE)
+    except ValueError:
+        return  # the healthcheck itself reports and ignores bad values
+    if max_age <= settings.sse_read_timeout + 300:
+        logger.warning(
+            f"HEARTBEAT_MAX_AGE ({max_age:g}) should exceed SSE_READ_TIMEOUT "
+            f"({settings.sse_read_timeout:g}) + 300 s, or a quiet station may be "
+            f"marked unhealthy and restarted")
 
 
-# Main function
-if __name__ == "__main__":
-    # Register signal handlers
+def main(environ=os.environ) -> int:
+    load_dotenv()
+    setup_logging()
+    try:
+        settings = load_settings(environ)
+    except SettingsError as e:
+        logger.error(f"Invalid configuration: {e}")
+        return 1
+
+    _warn_if_heartbeat_too_tight(environ, settings)
+
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
 
     logger.info("Starting Azuracast Discord Monitor")
-
-    # Validate environment
-    validate_environment()
-
-    logger.info(f"Connecting to {STATION_SERVER}/{STATION_SHORTCODE}")
+    jobs = []
+    if settings.post_tracks:
+        jobs.append("post tracks")
+    if settings.status_board:
+        jobs.append("status board")
+    logger.info(f"Station {settings.station_server}/{settings.station_shortcode} "
+                f"({settings.station_name}); jobs: {', '.join(jobs)}"
+                f"{' (dry run)' if settings.dry_run else ''}")
 
     try:
-        # Create the sender
-        sender = DiscordSender()
-
-        # Use resilient runner with automatic reconnection
+        hb = Heartbeat(heartbeat_path(settings.state_dir))
         runner = ResilientRunner(
-            server=STATION_SERVER,
-            shortcode=STATION_SHORTCODE,
-            callback=sender.send,
-            max_retries=None  # Infinite retries
+            settings.station_server,
+            settings.station_shortcode,
+            fan_out(build_senders(settings)),
+            max_retries=None,
+            autodj_name=settings.autodj_name,
+            read_timeout=settings.sse_read_timeout,
+            on_event=hb.touch,
+            on_connect=hb.touch,
         )
-
-        exit_code = runner.run(shutdown_check=lambda: shutdown_requested)
-        sys.exit(exit_code)
-
+        return runner.run(shutdown_check=lambda: shutdown_requested)
     except KeyboardInterrupt:
         logger.info("Received keyboard interrupt")
-        sys.exit(0)
+        return 0
     except Exception as e:
-        logger.error(f"Fatal error: {e}", exc_info=True)
-        sys.exit(1)
+        # Setup errors (sqlite/OS, with paths) are worth seeing, but the text
+        # must never carry a webhook URL.
+        text = str(e)
+        for value, label in ((settings.now_playing_webhook, "<NOW_PLAYING_WEBHOOK>"),
+                             (settings.status_board_webhook, "<STATUS_BOARD_WEBHOOK>")):
+            if value:
+                text = text.replace(value, label)
+        logger.error(f"Fatal error: {type(e).__name__}: {text}")
+        logger.error("Traceback (frames only):\n%s",
+                     "".join(traceback.format_tb(e.__traceback__)))
+        return 1
     finally:
         logger.info("Azuracast Discord Monitor stopped")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

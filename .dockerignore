@@ -1,0 +1,7 @@
+.env
+.venv
+.git
+__pycache__
+*.log
+state/
+stations/*.env
