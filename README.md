@@ -32,8 +32,8 @@ project directory for `${...}` interpolation, so `AZ_MONITOR_STACK`,
 
 | Variable | Where | Default | Meaning |
 |---|---|---|---|
-| `NOW_PLAYING_WEBHOOK` | `.env` | none | Webhook for the main station's per-track posts |
-| `STATUS_BOARD_WEBHOOK` | `.env` | none | Webhook for the #all-channels board |
+| `NOW_PLAYING_WEBHOOK` | `.env` | none (required when `POST_TRACKS` is on) | Webhook for the main station's per-track posts |
+| `STATUS_BOARD_WEBHOOK` | `.env` | none (required when `STATUS_BOARD` is on) | Webhook for the #all-channels board |
 | `MAIN_STATION_SHORTCODE` | `.env` | `one` | Shortcode of the main station |
 | `WEBHOOK_TIMEOUT` | `.env` | `10` | Seconds to wait on a Discord request |
 | `SSE_READ_TIMEOUT` | `.env` | `300` | Seconds of SSE silence before reconnecting |
@@ -43,12 +43,12 @@ project directory for `${...}` interpolation, so `AZ_MONITOR_STACK`,
 | `AZ_CLIENT_DEBUG` | `.env` | empty | Any non-empty value logs extracted SSE metadata |
 | `BOT_TOKEN` | `.env` | none | Reserved for future use |
 | `STATION_SERVER` | station file | `spiral.radio` | AzuraCast host |
-| `STATION_SHORTCODE` | station file | none | AzuraCast station shortcode |
-| `STATION_NAME` | station file | none | Display name |
-| `AUTODJ_NAME` | station file | none | Name AzuraCast reports while the AutoDJ plays |
+| `STATION_SHORTCODE` | station file | `one` | AzuraCast station shortcode |
+| `STATION_NAME` | station file | the shortcode | Display name |
+| `AUTODJ_NAME` | station file | `Spud the Ambient Robot` | Name AzuraCast reports while the AutoDJ plays. Secondary stations inherit ONE's persona unless they set this |
 | `POST_TRACKS` | station file | true for the main station only | Post per-track messages |
 | `STATUS_BOARD` | station file | `false` | Maintain this station's board message |
-| `STATE_DIR` | compose | `/state` | Set by compose; do not set it yourself |
+| `STATE_DIR` | compose | `.` (compose sets `/state`) | Set by compose; do not set it yourself |
 | `AZ_MONITOR_STACK` | `.env` (compose) | `prod` | Stack label used by the restarter |
 | `MAIN_CONTAINER_NAME` | `.env` (compose) | `az-now-playing` | Main container's name |
 | `AZ_MONITOR_IMAGE` | `.env` (compose) | `az-now-playing:latest` | Image tag |
