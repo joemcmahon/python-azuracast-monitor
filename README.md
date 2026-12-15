@@ -19,18 +19,104 @@ The monitor app uses webhooks, as they are very easy to use, but there's no
 reason that you couldn't write a channel-based one.
 
 # Configuration
-Everything is configured via a `.env` file. The pertinent variables are
+Settings live in two kinds of file, both loaded by `docker compose`:
 
- - `BOT_TOKEN`: a Discord bot token, created during bot setup
- - `NOW_PLAYING_WEBHOOK`: the Discord wekbook needed to post to your desired channel
- - `AZ_CLIENT_DEBUG`: Set this to any non-null value to enable logging of the extracted metadata as it arrives.
+ - `.env`: shared settings and **all webhook URLs**. This is the only place
+   secrets go. Copy `.env.example` to start.
+ - `stations/<name>.env`: non-secret, per-station settings, loaded after `.env`
+   (so they override it). Copy the matching `stations/<name>.env.example`.
+
+Neither file is baked into the Docker image. Compose also reads `.env` in the
+project directory for `${...}` interpolation, so `AZ_MONITOR_STACK`,
+`MAIN_CONTAINER_NAME` and `AZ_MONITOR_IMAGE` set there take effect.
+
+| Variable | Where | Default | Meaning |
+|---|---|---|---|
+| `NOW_PLAYING_WEBHOOK` | `.env` | none | Webhook for the main station's per-track posts |
+| `STATUS_BOARD_WEBHOOK` | `.env` | none | Webhook for the #all-channels board |
+| `MAIN_STATION_SHORTCODE` | `.env` | `one` | Shortcode of the main station |
+| `WEBHOOK_TIMEOUT` | `.env` | `10` | Seconds to wait on a Discord request |
+| `SSE_READ_TIMEOUT` | `.env` | `300` | Seconds of SSE silence before reconnecting |
+| `HEARTBEAT_MAX_AGE` | `.env` | `900` | Seconds without a heartbeat before the healthcheck fails (SSE read timeout 300 + backoff cap 300 + margin) |
+| `DRY_RUN` | `.env` | `false` | Log instead of posting to Discord |
+| `LOG_LEVEL` | `.env` | `INFO` | DEBUG, INFO, WARNING, ERROR or CRITICAL |
+| `AZ_CLIENT_DEBUG` | `.env` | empty | Any non-empty value logs extracted SSE metadata |
+| `BOT_TOKEN` | `.env` | none | Reserved for future use |
+| `STATION_SERVER` | station file | `spiral.radio` | AzuraCast host |
+| `STATION_SHORTCODE` | station file | none | AzuraCast station shortcode |
+| `STATION_NAME` | station file | none | Display name |
+| `AUTODJ_NAME` | station file | none | Name AzuraCast reports while the AutoDJ plays |
+| `POST_TRACKS` | station file | true for the main station only | Post per-track messages |
+| `STATUS_BOARD` | station file | `false` | Maintain this station's board message |
+| `STATE_DIR` | compose | `/state` | Set by compose; do not set it yourself |
+| `AZ_MONITOR_STACK` | `.env` (compose) | `prod` | Stack label used by the restarter |
+| `MAIN_CONTAINER_NAME` | `.env` (compose) | `az-now-playing` | Main container's name |
+| `AZ_MONITOR_IMAGE` | `.env` (compose) | `az-now-playing:latest` | Image tag |
 
 # Running it
-If you want to run the monitor directly, then you should install the reqired
-modules via `requirements.txt`, set up your Discord bot, add the bot token and
-webhook URL to `.env`, and then run `python azmonitor.py` to start the monitor.
+To run the monitor directly, install `requirements.txt`, set the variables
+above in your environment (or a `.env`), and run `python azmonitor.py`. To run
+the tests, install `requirements-dev.txt` (adds PyYAML for the compose tests)
+and run `python -m unittest discover -v`.
 
-If you prefer Docker, then a `docker build .` or a `docker-compose up` will work.
-The `docker-compose` file restarts the monitor once every 24 hours, as Python's
-memory management seems to leak in the SSE monitor, eventually causing it to
-stop responding. A once-a-day restart is a cheap and simple way to fix this.
+With Docker, `docker compose up -d --build` starts the main station and the
+restarter. Each monitor has a healthcheck fed by a heartbeat file in its state
+directory. The `restarter` service restarts any container of its stack that is
+unhealthy, and restarts the whole stack once a day at `RESTART_AT` (default
+05:00), because Python's memory use in the SSE monitor creeps up over time. It
+only touches containers labelled with its own `AZ_MONITOR_STACK`.
+
+# Multiple stations
+Each station runs in its own container and does up to two jobs:
+
+ 1. **Per-track posts** (`POST_TRACKS`): the nicely-formatted now-playing
+    message with album art. On by default for the main station (ONE) only.
+ 2. **Status board** (`STATUS_BOARD`): one message per station in the
+    #all-channels channel, edited in place as tracks change, posted through
+    `STATUS_BOARD_WEBHOOK`.
+
+ONE is the main station (shortcode `one`) and starts by default. The
+secondary stations (`pulse`, `inner`, `outer`) are placeholder names: confirm
+the real shortcodes in AzuraCast and edit `stations/<name>.env`. Each has its
+own compose profile, so it starts only when asked:
+
+    cp stations/inner.env.example stations/inner.env
+    COMPOSE_PROFILES=inner docker compose up -d
+
+# Test stack
+Run a second stack beside production from a separate checkout so it cannot
+disturb it:
+
+    git worktree add ../discord-az-monitor-test
+    cd ../discord-az-monitor-test
+
+In that checkout's `.env`, put webhooks for test channels, plus
+
+    AZ_MONITOR_STACK=test
+    MAIN_CONTAINER_NAME=az-test-now-playing
+    AZ_MONITOR_IMAGE=az-now-playing:test
+
+and point `stations/inner.env` at the `rstest` station. Then run
+
+    COMPOSE_PROFILES=inner docker compose -p az-test up -d --build
+
+`AZ_MONITOR_IMAGE` keeps the build from retagging production's image, and the
+stack label keeps the test restarter away from production containers.
+Check with `docker ps --filter label=az-monitor.stack=test`.
+
+# Upgrading production
+The old image had `.env` baked in; the new one does not. In order:
+
+ 1. Keep `.env` on the host next to `docker-compose.yml`; compose's `env_file`
+    loads it.
+ 2. Create `stations/one.env` from `stations/one.env.example`
+    (`STATUS_BOARD=false` until #all-channels exists) **before** `docker
+    compose up`, because a missing `env_file` makes compose fail.
+ 3. Run `docker compose up -d --build`. This recreates `az-now-playing` and
+    the restarter.
+ 4. Verify: `docker logs az-now-playing` should show `Connecting to
+    spiral.radio/one`, and `docker run --rm az-now-playing:latest ls -a`
+    should show no `.env`.
+ 5. To turn on ONE's board message later, add `STATUS_BOARD_WEBHOOK` to
+    `.env`, set `STATUS_BOARD=true` in `stations/one.env`, then run
+    `docker compose up -d`.
