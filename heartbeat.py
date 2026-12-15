@@ -3,7 +3,9 @@
 The monitor touches the file on every received SSE event and every
 successful (re)connect; the healthcheck fails if it goes stale.
 """
+import math
 import os
+import sys
 import time
 
 
@@ -44,8 +46,18 @@ DEFAULT_MAX_AGE = 900
 
 def main(environ=os.environ) -> int:
     state_dir = environ.get("STATE_DIR", ".")
-    try:
-        max_age = float(environ.get("HEARTBEAT_MAX_AGE", DEFAULT_MAX_AGE))
-    except ValueError:
-        max_age = float(DEFAULT_MAX_AGE)
+    max_age = float(DEFAULT_MAX_AGE)
+    raw = environ.get("HEARTBEAT_MAX_AGE")
+    if raw is not None and raw.strip():
+        # A bad value falls back to the default rather than failing the
+        # healthcheck, so a typo cannot put the monitor in a restart loop.
+        try:
+            value = float(raw)
+        except ValueError:
+            value = float("nan")
+        if math.isfinite(value) and value > 0:
+            max_age = value
+        else:
+            print(f"healthcheck: ignoring invalid HEARTBEAT_MAX_AGE={raw!r}; "
+                  f"using {DEFAULT_MAX_AGE}", file=sys.stderr)
     return 0 if check_heartbeat(heartbeat_path(state_dir), max_age) else 1

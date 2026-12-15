@@ -186,6 +186,52 @@ class MainTest(Base):
             kw[key]()
             self.assertTrue(os.path.exists(hb), key)
 
+    def test_fatal_error_logs_message_with_path(self):
+        import sqlite3
+        with mock.patch("azmonitor.load_dotenv"), \
+                mock.patch("azmonitor.setup_logging"), \
+                mock.patch("azmonitor.build_senders",
+                           side_effect=sqlite3.OperationalError(
+                               "unable to open database file /state/x.sqlite3")), \
+                mock.patch("azmonitor.signal.signal"):
+            with self.assertLogs("azmonitor", "ERROR") as cm:
+                code = azmonitor.main(self.env(NOW_PLAYING_WEBHOOK=MAIN_URL))
+        self.assertEqual(code, 1)
+        text = "\n".join(cm.output)
+        self.assertIn("Fatal error: OperationalError: unable to open database file "
+                      "/state/x.sqlite3", text)
+        self.assertIn("Traceback", text)
+
+    def test_fatal_error_redacts_webhook_urls(self):
+        with mock.patch("azmonitor.load_dotenv"), \
+                mock.patch("azmonitor.setup_logging"), \
+                mock.patch("azmonitor.build_senders",
+                           side_effect=RuntimeError(
+                               f"bad {MAIN_URL} and {BOARD_URL}")), \
+                mock.patch("azmonitor.signal.signal"):
+            with self.assertLogs("azmonitor", "ERROR") as cm:
+                azmonitor.main(self.env(
+                    NOW_PLAYING_WEBHOOK=MAIN_URL, STATUS_BOARD="true",
+                    STATUS_BOARD_WEBHOOK=BOARD_URL))
+        text = "\n".join(cm.output)
+        self.assertIn("<NOW_PLAYING_WEBHOOK>", text)
+        self.assertIn("<STATUS_BOARD_WEBHOOK>", text)
+        self.assertNotIn(MAIN_URL, text)
+        self.assertNotIn(BOARD_URL, text)
+        self.assertNotIn("discord.com", text)
+
+    def test_warns_when_heartbeat_max_age_too_small_for_read_timeout(self):
+        with self.assertLogs("azmonitor", "WARNING") as cm:
+            self.run_main(self.env(NOW_PLAYING_WEBHOOK=MAIN_URL,
+                                   SSE_READ_TIMEOUT="600", HEARTBEAT_MAX_AGE="900"))
+        text = "\n".join(cm.output)
+        self.assertIn("HEARTBEAT_MAX_AGE", text)
+        self.assertIn("SSE_READ_TIMEOUT", text)
+
+    def test_no_heartbeat_warning_with_defaults(self):
+        with self.assertNoLogs("azmonitor", "WARNING"):
+            self.run_main(self.env(NOW_PLAYING_WEBHOOK=MAIN_URL))
+
 
 if __name__ == "__main__":
     unittest.main()

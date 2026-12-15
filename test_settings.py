@@ -28,6 +28,25 @@ class TestParseBool(unittest.TestCase):
                 self.assertIs(parse_bool(value, default), expected)
 
 
+class TestBooleanTypos(unittest.TestCase):
+    def test_unknown_boolean_value_is_refused_naming_variable(self):
+        for var in ("POST_TRACKS", "STATUS_BOARD", "DRY_RUN"):
+            with self.subTest(var=var):
+                env = {"NOW_PLAYING_WEBHOOK": VALID, "STATUS_BOARD_WEBHOOK": VALID2,
+                       "STATUS_BOARD": "true", var: "ture"}
+                with self.assertRaises(SettingsError) as cm:
+                    load_settings(env)
+                self.assertIn(var, str(cm.exception))
+                self.assertIn("ture", str(cm.exception))
+
+    def test_blank_and_valid_boolean_values_still_accepted(self):
+        env = {"NOW_PLAYING_WEBHOOK": VALID, "POST_TRACKS": "  ", "DRY_RUN": " OFF ",
+               "STATUS_BOARD": ""}
+        s = load_settings(env)
+        self.assertTrue(s.post_tracks)
+        self.assertFalse(s.dry_run)
+
+
 class TestLoadSettings(unittest.TestCase):
     def test_defaults_preserve_prod(self):
         s = load_settings({"NOW_PLAYING_WEBHOOK": VALID})

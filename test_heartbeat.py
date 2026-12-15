@@ -58,6 +58,21 @@ class TestHeartbeat(unittest.TestCase):
         env["HEARTBEAT_MAX_AGE"] = "2000"
         self.assertEqual(main(env), 0)
 
+    def test_main_bad_max_age_falls_back_to_default_with_warning(self):
+        import io
+        import time
+        from contextlib import redirect_stderr
+        path = heartbeat_path(self.tmp.name)
+        Heartbeat(path).touch()
+        os.utime(path, (time.time() - 800, time.time() - 800))
+        for bad in ("nan", "inf", "-5", "0", "abc"):
+            with self.subTest(value=bad):
+                err = io.StringIO()
+                env = {"STATE_DIR": self.tmp.name, "HEARTBEAT_MAX_AGE": bad}
+                with redirect_stderr(err):
+                    self.assertEqual(main(env), 0)  # default 900 applied
+                self.assertIn("HEARTBEAT_MAX_AGE", err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

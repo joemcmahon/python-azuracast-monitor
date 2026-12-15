@@ -27,6 +27,16 @@ def parse_bool(value: str | None, default: bool = False) -> bool:
     return default
 
 
+def _strict_bool(environ: Mapping[str, str], name: str, default: bool) -> bool:
+    """Like parse_bool, but a non-blank unrecognised value is an error."""
+    raw = environ.get(name)
+    if raw is not None and raw.strip():
+        if raw.strip().lower() not in _TRUE | _FALSE:
+            raise SettingsError(
+                f"{name} must be one of 1/true/yes/on/0/false/no/off, got {raw.strip()!r}")
+    return parse_bool(raw, default)
+
+
 @dataclass(frozen=True)
 class Settings:
     station_server: str
@@ -80,9 +90,9 @@ def _webhook(environ: Mapping[str, str], name: str, enabled: bool, dry_run: bool
 def load_settings(environ: Mapping[str, str]) -> Settings:
     shortcode = _text(environ, "STATION_SHORTCODE", "one")
     main = _text(environ, "MAIN_STATION_SHORTCODE", "one")
-    post_tracks = parse_bool(environ.get("POST_TRACKS"), shortcode == main)
-    status_board = parse_bool(environ.get("STATUS_BOARD"), False)
-    dry_run = parse_bool(environ.get("DRY_RUN"), False)
+    post_tracks = _strict_bool(environ, "POST_TRACKS", shortcode == main)
+    status_board = _strict_bool(environ, "STATUS_BOARD", False)
+    dry_run = _strict_bool(environ, "DRY_RUN", False)
 
     if post_tracks and shortcode != main:
         raise SettingsError(

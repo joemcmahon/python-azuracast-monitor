@@ -2,6 +2,7 @@ import logging
 import os
 import signal
 import sys
+import traceback
 from typing import Callable
 
 from discord_webhook import DiscordWebhook, DiscordEmbed
@@ -9,7 +10,7 @@ from dotenv import load_dotenv
 from tzlocal import get_localzone
 
 from azclient import NowPlayingResponse
-from heartbeat import Heartbeat, heartbeat_path
+from heartbeat import DEFAULT_MAX_AGE, Heartbeat, heartbeat_path
 from logger_config import setup_logging
 from resilient_runner import ResilientRunner
 from settings import Settings, SettingsError, load_settings
@@ -128,6 +129,18 @@ def signal_handler(signum, frame):
     shutdown_requested = True
 
 
+def _warn_if_heartbeat_too_tight(environ, settings: Settings) -> None:
+    try:
+        max_age = float(environ.get("HEARTBEAT_MAX_AGE") or DEFAULT_MAX_AGE)
+    except ValueError:
+        return  # the healthcheck itself reports and ignores bad values
+    if max_age <= settings.sse_read_timeout + 300:
+        logger.warning(
+            f"HEARTBEAT_MAX_AGE ({max_age:g}) should exceed SSE_READ_TIMEOUT "
+            f"({settings.sse_read_timeout:g}) + 300 s, or a quiet station may be "
+            f"marked unhealthy and restarted")
+
+
 def main(environ=os.environ) -> int:
     load_dotenv()
     setup_logging()
@@ -136,6 +149,8 @@ def main(environ=os.environ) -> int:
     except SettingsError as e:
         logger.error(f"Invalid configuration: {e}")
         return 1
+
+    _warn_if_heartbeat_too_tight(environ, settings)
 
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
@@ -167,7 +182,16 @@ def main(environ=os.environ) -> int:
         logger.info("Received keyboard interrupt")
         return 0
     except Exception as e:
-        logger.error(f"Fatal error: {type(e).__name__}")
+        # Setup errors (sqlite/OS, with paths) are worth seeing, but the text
+        # must never carry a webhook URL.
+        text = str(e)
+        for value, label in ((settings.now_playing_webhook, "<NOW_PLAYING_WEBHOOK>"),
+                             (settings.status_board_webhook, "<STATUS_BOARD_WEBHOOK>")):
+            if value:
+                text = text.replace(value, label)
+        logger.error(f"Fatal error: {type(e).__name__}: {text}")
+        logger.error("Traceback (frames only):\n%s",
+                     "".join(traceback.format_tb(e.__traceback__)))
         return 1
     finally:
         logger.info("Azuracast Discord Monitor stopped")
