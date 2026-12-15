@@ -29,6 +29,10 @@ def setup_logging(log_level=None, log_file="azmonitor.log"):
     root_logger = logging.getLogger()
     root_logger.setLevel(numeric_level)
 
+    # urllib3's DEBUG lines include the request path, which for Discord
+    # webhooks contains the secret token. Keep it quiet whatever LOG_LEVEL is.
+    logging.getLogger("urllib3").setLevel(logging.WARNING)
+
     # Remove any existing handlers
     root_logger.handlers.clear()
 
