@@ -53,27 +53,38 @@ def convert(seconds):
     seconds %= 60
     return f"{hours:02}:{minutes:02}:{seconds:02}"
 
-def with_urllib3(url, headers, timeout=30):
+class SSEConnectionError(Exception):
+    """The SSE endpoint answered with an unusable status. Carries no URL."""
+
+
+def with_urllib3(url, headers, timeout=30, read_timeout=300):
     """Get a streaming response for the given event feed using urllib3.
 
     Args:
         url: The SSE endpoint URL
         headers: HTTP headers for the request
         timeout: Connection timeout in seconds (default: 30)
+        read_timeout: Seconds without data before the read fails (default: 300)
 
     Returns:
         urllib3 HTTPResponse object
 
     Raises:
+        SSEConnectionError: On any status other than 200
         urllib3.exceptions.HTTPError: On HTTP errors
         urllib3.exceptions.TimeoutError: On timeout
     """
     import urllib3
     http = urllib3.PoolManager(
-        timeout=urllib3.Timeout(connect=timeout, read=300),
+        timeout=urllib3.Timeout(connect=timeout, read=read_timeout),
         retries=False  # We'll handle retries at a higher level
     )
-    return http.request('GET', url, preload_content=False, headers=headers)
+    response = http.request('GET', url, preload_content=False, headers=headers)
+    if response.status != 200:
+        status = response.status
+        response.release_conn()
+        raise SSEConnectionError(f"SSE endpoint returned HTTP {status}")
+    return response
 
 def construct_sse_url(server, shortcode):
     """Builds out an Azuracast SSE URL.
@@ -94,10 +105,11 @@ def construct_sse_url(server, shortcode):
     baseURL = f"https://{server}"
     return f"{baseURL}/api/live/nowplaying/sse?cf_connect={encoded_query}"
 
-def build_sse_client(server, shortcode):
+def build_sse_client(server, shortcode, read_timeout=300):
     """Constructs an SSE client for the given server and shortcode."""
     headers = {'Accept': 'text/event-stream'}
-    response = with_urllib3(construct_sse_url(server, shortcode), headers)
+    response = with_urllib3(construct_sse_url(server, shortcode), headers,
+                            read_timeout=read_timeout)
     return sseclient.SSEClient(response)
 
 def formatted_result(result):

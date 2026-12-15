@@ -17,7 +17,9 @@ from azclient import (
     extract_metadata,
     fallback_metadata,
     formatted_result,
-    run
+    run,
+    SSEConnectionError,
+    with_urllib3,
 )
 
 
@@ -320,6 +322,33 @@ class TestRun(unittest.TestCase):
             run(FakeClient([self._valid_channel()]), lambda r: None, "one")
         mock_print.assert_called_once()
 
+
+
+class TestWithUrllib3(unittest.TestCase):
+    URL = "https://secret.example.com/api/live/nowplaying/sse?x=1"
+
+    def _pool(self, status):
+        pool = MagicMock()
+        pool.request.return_value = MagicMock(status=status)
+        return pool
+
+    def test_non_200_raises_sse_connection_error(self):
+        for status in (503, 404):
+            with patch("urllib3.PoolManager", return_value=self._pool(status)):
+                with self.assertRaises(SSEConnectionError) as cm:
+                    with_urllib3(self.URL, {})
+            self.assertIn(str(status), str(cm.exception))
+            self.assertNotIn("secret.example.com", str(cm.exception))
+        resp = MagicMock(status=200)
+        pool = MagicMock()
+        pool.request.return_value = resp
+        with patch("urllib3.PoolManager", return_value=pool):
+            self.assertIs(with_urllib3(self.URL, {}), resp)
+
+    def test_read_timeout_reaches_urllib3(self):
+        with patch("urllib3.PoolManager", return_value=self._pool(200)) as pm:
+            with_urllib3(self.URL, {}, read_timeout=77)
+        self.assertEqual(pm.call_args.kwargs["timeout"].read_timeout, 77)
 
 if __name__ == '__main__':
     unittest.main()
