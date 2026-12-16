@@ -87,6 +87,15 @@ def format_status(response: NowPlayingResponse, station_name: str) -> dict:
     elif response.dj:
         # The AutoDJ persona (AUTODJ_NAME) gives each station a visible host.
         description += f"\nwith {escape_markdown(response.dj)}"
+    if response.history:
+        # Each reader's client shows its own clock time and keeps the
+        # relative part current, so no edits are needed between tracks.
+        description += "\n\n**Recently played**"
+        for played in response.history:
+            description += (f"\n<t:{played.played_at}:t> / "
+                            f"<t:{played.played_at}:R>: "
+                            f"{escape_markdown(played.artist)} - "
+                            f"{escape_markdown(played.title)}")
     return {
         "title": f"{station_name}: {escape_markdown(response.track)}",
         "description": description,

@@ -5,16 +5,26 @@ import urllib.parse
 import os
 import time
 import logging
-from typing import Callable, Optional
+from typing import Callable, NamedTuple, Optional
 
 from datetime import datetime
 from collections import namedtuple
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from settings import DEFAULT_AUTODJ_NAME
 
 # Configure logging
 logger = logging.getLogger(__name__)
+
+HISTORY_LENGTH = 5
+
+
+class PlayedTrack(NamedTuple):
+    """One past track from AzuraCast's song_history."""
+    played_at: int
+    artist: str
+    title: str
+
 
 @dataclass
 class NowPlayingResponse:
@@ -36,6 +46,8 @@ class NowPlayingResponse:
     artURL: str
     # Raw track length in seconds; 0 when unknown (live sets, fallback data).
     duration_secs: int = 0
+    # Most recent past tracks, newest first; not part of equality.
+    history: list = field(default_factory=list)
 
     def __eq__(self, other) -> bool:
         if not isinstance(other, NowPlayingResponse):
@@ -124,6 +136,53 @@ def formatted_result(result):
         on_album = f" on \"{result.album}\""
     return f"[{result.start}] \"{result.track}\", by {result.artist}{on_album} {result.elapsed}/{result.duration}\n" + f"DJ: {result.dj} {result.live}\n"
 
+def _fix_quirks(streamer, artist, track, album):
+    """Work around streamer quirks; returns (artist, track, album)."""
+    if streamer == "Cypress Rosewood":
+        # Tony's metadata has the track name in 'artist'
+        # and the artist name in 'track'; 'album' is unset.
+        return track, artist, album
+    if album == "":
+        parts = track.split(' - ')
+        if len(parts) == 2:
+            track = parts[0]
+            album = parts[1]
+        if len(parts) > 2:
+            album = parts[-1]
+            track = ' - '.join(parts[:-1])
+    return artist, track, album
+
+
+def _text(value):
+    """A metadata field as a string; None becomes empty."""
+    return "" if value is None else str(value)
+
+
+def _extract_history(np):
+    """The last HISTORY_LENGTH well-formed song_history entries, newest
+    first. Malformed entries are skipped; a missing history is empty."""
+    entries = np.get('song_history')
+    if not isinstance(entries, list):
+        return []
+    history = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        played_at = entry.get('played_at')
+        song = entry.get('song')
+        if (not isinstance(played_at, int) or isinstance(played_at, bool)
+                or not isinstance(song, dict)):
+            continue
+        artist, title, _ = _fix_quirks(_text(entry.get('streamer')),
+                                       _text(song.get('artist')),
+                                       _text(song.get('title')),
+                                       _text(song.get('album')))
+        history.append(PlayedTrack(played_at, artist, title))
+        if len(history) == HISTORY_LENGTH:
+            break
+    return history
+
+
 def extract_metadata(np, autodj_name=DEFAULT_AUTODJ_NAME):
     """
     This function takes a record from the SSE client and
@@ -148,27 +207,12 @@ def extract_metadata(np, autodj_name=DEFAULT_AUTODJ_NAME):
     start_datetime = datetime.fromtimestamp(started_datestamp)
     formatted_runtime = convert(duration_secs)
     formatted_elapsed = convert(elapsed)
-    # Work around streamer quirks
-    if streamer == "Cypress Rosewood":
-        # Tony's metadata has the track name in 'artist'
-        # and the artist name in 'track'; 'album' is unset.
-        save = artist
-        artist = track
-        track = save
-    else:
-        if album == "":
-            parts = track.split(' - ')
-            if len(parts) == 2:
-                track = parts[0]
-                album = parts[1]
-            if len(parts) > 2:
-                album = parts[-1]
-                track = ' - '.join(parts[:-1])
+    artist, track, album = _fix_quirks(streamer, artist, track, album)
 
     return NowPlayingResponse(
                 streamer, live, formatted_runtime, formatted_elapsed,
                 start_datetime, artist, track, album, artwork_url,
-                duration_secs)
+                duration_secs, history=_extract_history(np))
 
 
 def fallback_metadata(np, autodj_name=DEFAULT_AUTODJ_NAME):

@@ -12,6 +12,7 @@ import os
 
 from azclient import (
     NowPlayingResponse,
+    PlayedTrack,
     convert,
     construct_sse_url,
     extract_metadata,
@@ -190,6 +191,51 @@ class TestExtractMetadata(unittest.TestCase):
         self.sample_data["now_playing"]["song"]["album"] = ""
         result = extract_metadata(self.sample_data)
         self.assertEqual(result.album, "")
+
+    def test_extract_metadata_history_first_five_newest_first(self):
+        self.sample_data["song_history"] = [
+            {"played_at": 1704110000 - i * 300,
+             "song": {"artist": f"A{i}", "title": f"T{i}"}} for i in range(7)]
+        h = extract_metadata(self.sample_data).history
+        self.assertEqual(len(h), 5)
+        self.assertEqual(h[0], PlayedTrack(1704110000, "A0", "T0"))
+        self.assertEqual(h[4].title, "T4")
+
+    def test_extract_metadata_history_missing_is_empty(self):
+        self.assertEqual(extract_metadata(self.sample_data).history, [])
+
+    def test_extract_metadata_history_skips_malformed_entries(self):
+        self.sample_data["song_history"] = [
+            "junk", {"played_at": 1}, {"song": {"artist": "X", "title": "Y"}},
+            {"played_at": 1704110000, "song": {"artist": "A", "title": "T"}}]
+        self.assertEqual(extract_metadata(self.sample_data).history,
+                         [PlayedTrack(1704110000, "A", "T")])
+
+    def test_history_splits_album_out_of_title(self):
+        self.sample_data["song_history"] = [
+            {"played_at": 1, "streamer": "",
+             "song": {"artist": "A", "title": "Track - Album", "album": ""}}]
+        self.assertEqual(extract_metadata(self.sample_data).history,
+                         [PlayedTrack(1, "A", "Track")])
+
+    def test_history_applies_cypress_rosewood_swap(self):
+        self.sample_data["song_history"] = [
+            {"played_at": 1, "streamer": "Cypress Rosewood",
+             "song": {"artist": "The Title", "title": "The Artist", "album": ""}}]
+        self.assertEqual(extract_metadata(self.sample_data).history,
+                         [PlayedTrack(1, "The Artist", "The Title")])
+
+    def test_history_non_string_fields_never_break_extraction(self):
+        self.sample_data["song_history"] = [
+            {"played_at": 1, "song": {"artist": 42, "title": None}}]
+        self.assertEqual(extract_metadata(self.sample_data).history,
+                         [PlayedTrack(1, "42", "")])
+
+    def test_history_does_not_affect_equality(self):
+        a = extract_metadata(self.sample_data)
+        self.sample_data["song_history"] = [
+            {"played_at": 1, "song": {"artist": "A", "title": "T"}}]
+        self.assertEqual(a, extract_metadata(self.sample_data))
 
 
 class TestFormattedResult(unittest.TestCase):
