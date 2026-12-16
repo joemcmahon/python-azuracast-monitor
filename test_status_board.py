@@ -5,18 +5,19 @@ from datetime import datetime
 
 import requests
 
-from azclient import NowPlayingResponse
+from azclient import NowPlayingResponse, PlayedTrack
 from status_board import StatusBoardSender, StatusBoardStore, format_status
 
 URL = "https://discord.com/api/webhooks/123/SECRET-TOKEN"
 
 
 def np(track="Song", artist="Artist", album="Album", dj="DJ", elapsed="0:10",
-       duration_secs=180):
+       duration_secs=180, history=None):
     return NowPlayingResponse(
         dj=dj, live=False, duration="3:00", elapsed=elapsed,
         start=datetime(2026, 1, 1, 12, 0, 0), artist=artist, track=track,
         album=album, artURL="http://art/x.png", duration_secs=duration_secs,
+        history=history or [],
     )
 
 
@@ -220,6 +221,22 @@ class StatusBoardTests(unittest.TestCase):
         self.assertTrue(format_status(live, "S")["description"]
                         .endswith("\n[LIVE] DJ Spud"))
         self.assertNotIn("[LIVE]", format_status(np(), "S")["description"])
+
+    def test_recently_played_section(self):
+        h = [PlayedTrack(START - 600, "Jack Hertz", "Artemis & Orion"),
+             PlayedTrack(START - 900, "Colin Rayment", "Slow Build")]
+        d = format_status(np(dj="Roshi", history=h), "S")["description"]
+        self.assertTrue(d.endswith(
+            "\nwith Roshi\n\n**Recently played**\n"
+            f"<t:{START - 600}:t> / <t:{START - 600}:R>: Jack Hertz - Artemis & Orion\n"
+            f"<t:{START - 900}:t> / <t:{START - 900}:R>: Colin Rayment - Slow Build"))
+
+    def test_no_recently_played_without_history(self):
+        self.assertNotIn("Recently played", format_status(np(), "S")["description"])
+
+    def test_recently_played_is_escaped(self):
+        d = format_status(np(history=[PlayedTrack(START, "No*oN", "a_b")]), "S")
+        self.assertIn(r"No\*oN - a\_b", d["description"])
 
     def test_logs_never_contain_the_webhook_url(self):
         FakeWebhook.script = [requests.exceptions.ConnectionError(f"boom {URL}")]
