@@ -100,6 +100,9 @@ class StatusBoardSender:
                  webhook_factory=DiscordWebhook):
         self._url = webhook_url
         self.station_name = station_name
+        # Rewrite the stored message once per process, even for an unchanged
+        # track, so a layout change shows right after a restart or deploy.
+        self._refreshed = False
         self.store = store
         self.timeout = timeout
         self._factory = webhook_factory
@@ -122,6 +125,7 @@ class StatusBoardSender:
         result = webhook.execute()
         if result.status_code in (200, 204) and webhook.id:
             self.store.save(self.station_name, str(webhook.id), value)
+            self._refreshed = True
             logger.info("Status board posted for %s", self.station_name)
         else:
             logger.error("Status board post failed for %s: HTTP %s",
@@ -132,7 +136,7 @@ class StatusBoardSender:
                  f"|{response.album}")
         try:
             stored = self.store.get(self.station_name)
-            if stored and stored.last_value == value:
+            if stored and stored.last_value == value and self._refreshed:
                 return
             if not stored or not stored.message_id:
                 self._post(response, value)
@@ -140,6 +144,7 @@ class StatusBoardSender:
             result = self._build(response, stored.message_id).edit()
             if result.status_code in (200, 204):
                 self.store.save(self.station_name, stored.message_id, value)
+                self._refreshed = True
             elif result.status_code == 404:
                 logger.warning("Status message for %s is gone; reposting",
                                self.station_name)

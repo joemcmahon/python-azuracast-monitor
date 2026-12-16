@@ -114,6 +114,24 @@ class StatusBoardTests(unittest.TestCase):
         again.send(np(track="Other"))
         self.assertEqual(calls(), [("execute", "msg1"), ("edit", "msg1")])
 
+    def test_restart_rewrites_same_track_once(self):
+        # A new sender (container restart) edits its message on the first
+        # event even if the track is unchanged, so a new layout shows at once.
+        self.sender.send(np())
+        again = self.make()
+        again.send(np())
+        again.send(np())
+        self.assertEqual(calls(), [("execute", "msg1"), ("edit", "msg1")])
+
+    def test_failed_startup_rewrite_is_retried(self):
+        self.sender.send(np())
+        again = self.make()
+        FakeWebhook.script = [FakeResp(500)]
+        again.send(np())
+        again.send(np())
+        self.assertEqual(calls(), [("execute", "msg1"), ("edit", "msg1"),
+                                   ("edit", "msg1")])
+
     def test_deleted_message_reposts(self):
         self.sender.send(np())
         FakeWebhook.script = [FakeResp(404)]
