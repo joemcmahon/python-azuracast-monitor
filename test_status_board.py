@@ -178,13 +178,23 @@ class StatusBoardTests(unittest.TestCase):
     def test_no_timing_line_for_fallback_data(self):
         # Fallback data has no real start time or duration.
         self.assertEqual(format_status(np(duration_secs=0), "S")["description"],
-                         "from _Album_ by Artist (3:00)")
+                         "from _Album_ by Artist (3:00)\nwith DJ")
 
     def test_station_text_is_escaped_but_album_italics_kept(self):
         d = format_status(np(track="_gestures_directions_", artist="No*oN",
                              album="Ambient_Italy"), "Outer Limits")
         self.assertEqual(d["title"], r"Outer Limits: \_gestures\_directions\_")
         self.assertTrue(d["description"].startswith(r"from _Ambient\_Italy_ by No\*oN"))
+
+    def test_autodj_name_shown_when_not_live(self):
+        d = format_status(np(dj="Igor"), "Outer Limits")
+        self.assertTrue(d["description"].endswith("\nwith Igor"))
+        self.assertNotIn("[LIVE]", d["description"])
+
+    def test_autodj_name_is_escaped_and_omitted_when_blank(self):
+        self.assertTrue(format_status(np(dj="Spud_Bot"), "S")["description"]
+                        .endswith("\nwith " + r"Spud\_Bot"))
+        self.assertNotIn("with", format_status(np(dj=""), "S")["description"])
 
     def test_live_dj_shown_on_board_only_when_live(self):
         live = np(dj="DJ Spud")

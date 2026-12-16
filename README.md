@@ -45,7 +45,7 @@ project directory for `${...}` interpolation, so `AZ_MONITOR_STACK`,
 | `STATION_SERVER` | station file | `spiral.radio` | AzuraCast host |
 | `STATION_SHORTCODE` | station file | `one` | AzuraCast station shortcode |
 | `STATION_NAME` | station file | the shortcode | Display name |
-| `AUTODJ_NAME` | station file | `Spud the Ambient Robot` | Name AzuraCast reports while the AutoDJ plays. Secondary stations inherit ONE's persona unless they set this |
+| `AUTODJ_NAME` | station file | `Spud the Ambient Robot` | Name of the station's AutoDJ host, shown on the board as "with <name>" when nobody is live. Secondary stations inherit ONE's persona unless they set this |
 | `POST_TRACKS` | station file | true for the main station only | Post per-track messages. Compose forces it to `false` for the secondary services, so a secondary can never post into ONE's channel |
 | `STATUS_BOARD` | station file | `false` | Maintain this station's board message |
 | `STATE_DIR` | compose | `.` (compose sets `/state`) | Set by compose; do not set it yourself |

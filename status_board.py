@@ -84,6 +84,9 @@ def format_status(response: NowPlayingResponse, station_name: str) -> dict:
         description += f"\n{timing}"
     if response.live:
         description += f"\n[LIVE] {escape_markdown(response.dj)}"
+    elif response.dj:
+        # The AutoDJ persona (AUTODJ_NAME) gives each station a visible host.
+        description += f"\nwith {escape_markdown(response.dj)}"
     return {
         "title": f"{station_name}: {escape_markdown(response.track)}",
         "description": description,
