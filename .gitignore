@@ -183,3 +183,6 @@ state/
 
 # Session handoff notes (kept locally for continuity)
 handoff.md
+
+# Agent specs and plans stay local
+docs/superpowers/
