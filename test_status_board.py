@@ -180,6 +180,12 @@ class StatusBoardTests(unittest.TestCase):
         self.assertEqual(format_status(np(duration_secs=0), "S")["description"],
                          "from _Album_ by Artist (3:00)")
 
+    def test_station_text_is_escaped_but_album_italics_kept(self):
+        d = format_status(np(track="_gestures_directions_", artist="No*oN",
+                             album="Ambient_Italy"), "Outer Limits")
+        self.assertEqual(d["title"], r"Outer Limits: \_gestures\_directions\_")
+        self.assertTrue(d["description"].startswith(r"from _Ambient\_Italy_ by No\*oN"))
+
     def test_live_dj_shown_on_board_only_when_live(self):
         live = np(dj="DJ Spud")
         live.live = True

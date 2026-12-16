@@ -9,6 +9,7 @@ from discord_webhook import DiscordEmbed, DiscordWebhook
 from tzlocal import get_localzone
 
 from azclient import NowPlayingResponse
+from discord_text import escape_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -74,15 +75,17 @@ def _timing_line(response: NowPlayingResponse) -> str:
 
 
 def format_status(response: NowPlayingResponse, station_name: str) -> dict:
-    album_part = f"from _{response.album}_ by " if response.album else ""
-    description = f"{album_part}{response.artist} ({response.duration})"
+    album_part = (f"from _{escape_markdown(response.album)}_ by "
+                  if response.album else "")
+    description = (f"{album_part}{escape_markdown(response.artist)}"
+                   f" ({response.duration})")
     timing = _timing_line(response)
     if timing:
         description += f"\n{timing}"
     if response.live:
-        description += f"\n[LIVE] {response.dj}"
+        description += f"\n[LIVE] {escape_markdown(response.dj)}"
     return {
-        "title": f"{station_name}: {response.track}",
+        "title": f"{station_name}: {escape_markdown(response.track)}",
         "description": description,
         "timestamp": response.start.replace(tzinfo=get_localzone()),
         "thumbnail_url": response.artURL,
