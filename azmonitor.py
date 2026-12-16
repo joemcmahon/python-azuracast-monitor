@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 from tzlocal import get_localzone
 
 from azclient import NowPlayingResponse
+from discord_text import escape_markdown
 from heartbeat import DEFAULT_MAX_AGE, Heartbeat, heartbeat_path
 from logger_config import setup_logging
 from resilient_runner import ResilientRunner
@@ -62,10 +63,11 @@ class DiscordSender:
         start = response.start.replace(tzinfo=local_tz)
         album_part = ""
         if response.album != "":
-            album_part = f"from _{response.album}_ by "
+            album_part = f"from _{escape_markdown(response.album)}_ by "
         embed_data = {
-            "title": f"{response.track}",
-            "description": f"{album_part}{response.artist} ({response.duration})",
+            "title": escape_markdown(response.track),
+            "description": (f"{album_part}{escape_markdown(response.artist)}"
+                            f" ({response.duration})"),
             "timestamp": start,
             "thumbnail_url": response.artURL,
         }

@@ -133,6 +133,16 @@ class DiscordSenderTest(Base):
         self.assertEqual(FakeWebhook.instances[0].kwargs["timeout"], 3.5)
         self.assertEqual(FakeWebhook.instances[0].url, MAIN_URL)
 
+    def test_per_track_post_escapes_station_text(self):
+        r = np(track="_gestures_directions_")
+        r.artist, r.album = "No*oN", "Ambient_Italy"
+        with mock.patch("azmonitor.send_webhook") as sw:
+            azmonitor.DiscordSender(MAIN_URL).send(r)
+        data = sw.call_args[0][0]
+        self.assertEqual(data["title"], r"\_gestures\_directions\_")
+        self.assertEqual(data["description"],
+                         r"from _Ambient\_Italy_ by No\*oN (3:00)")
+
     def test_plain_post_still_dedups(self):
         sender = azmonitor.DiscordSender(MAIN_URL)
         sender.send(np())
