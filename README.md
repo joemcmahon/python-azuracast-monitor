@@ -85,9 +85,10 @@ Each station runs in its own container and does up to two jobs:
     plus once when the container starts so layout changes show right away.
 
 ONE is the main station (shortcode `one`) and starts by default. The
-secondary stations (`pulse`, `inner`, `outer`) are placeholder names: confirm
-the real shortcodes in AzuraCast and edit `stations/<name>.env`. Each has its
-own compose profile, so it starts only when asked:
+secondary stations are Pulse (`pulse`), Inner Sanctum (`inner_sanctum`) and
+Outer Limits (`outer_limits`); their example files already carry these
+shortcodes. Each has its own compose profile (`pulse`, `inner`, `outer`), so it
+starts only when asked:
 
     cp stations/inner.env.example stations/inner.env
     COMPOSE_PROFILES=inner docker compose up -d
