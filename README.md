@@ -81,7 +81,8 @@ Each station runs in its own container and does up to two jobs:
     #all-channels channel, edited in place as tracks change, posted through
     `STATUS_BOARD_WEBHOOK`. It shows when the track started and when it
     ends using Discord's relative timestamps, which each reader's Discord
-    app keeps current, so the message is edited only when the track changes.
+    app keeps current, so the message is edited only when the track changes,
+    plus once when the container starts so layout changes show right away.
 
 ONE is the main station (shortcode `one`) and starts by default. The
 secondary stations (`pulse`, `inner`, `outer`) are placeholder names: confirm
