@@ -211,6 +211,26 @@ class TestExtractMetadata(unittest.TestCase):
         self.assertEqual(extract_metadata(self.sample_data).history,
                          [PlayedTrack(1704110000, "A", "T")])
 
+    def test_history_splits_album_out_of_title(self):
+        self.sample_data["song_history"] = [
+            {"played_at": 1, "streamer": "",
+             "song": {"artist": "A", "title": "Track - Album", "album": ""}}]
+        self.assertEqual(extract_metadata(self.sample_data).history,
+                         [PlayedTrack(1, "A", "Track")])
+
+    def test_history_applies_cypress_rosewood_swap(self):
+        self.sample_data["song_history"] = [
+            {"played_at": 1, "streamer": "Cypress Rosewood",
+             "song": {"artist": "The Title", "title": "The Artist", "album": ""}}]
+        self.assertEqual(extract_metadata(self.sample_data).history,
+                         [PlayedTrack(1, "The Artist", "The Title")])
+
+    def test_history_non_string_fields_never_break_extraction(self):
+        self.sample_data["song_history"] = [
+            {"played_at": 1, "song": {"artist": 42, "title": None}}]
+        self.assertEqual(extract_metadata(self.sample_data).history,
+                         [PlayedTrack(1, "42", "")])
+
     def test_history_does_not_affect_equality(self):
         a = extract_metadata(self.sample_data)
         self.sample_data["song_history"] = [
